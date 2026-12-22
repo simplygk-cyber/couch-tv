@@ -1,5 +1,21 @@
 <p align="center"><img src="docs/screens/banner.png" alt="couch-tv on a TV: the Night home screen with the glass clock, Keep watching and the app dock" width="100%"></p>
 
+## Bedroom mode
+
+Open **Home settings → Picture and sound → Bedroom mode**. Press OK to cycle through Auto, On and Off.
+The home dims to a warm tint, pauses automatic photo changes and silences navigation clicks.
+Streaming apps, media volume and TV power stay as you set them.
+
+Auto runs from 22:00 to 07:00 and during the last 15 minutes of a sleep timer, including one set
+from the phone. If Smart Idle quiet hours are enabled, Auto follows those hours instead.
+Only the TV with ID `bedroom` defaults to Auto. Each TV remembers its own choice.
+The separate `home.bedtime_dim` timer setting still works with Bedroom mode off.
+
+This fork builds on [v0.13.40](https://github.com/Seagey/couch-tv/releases/tag/v0.13.40)
+and [the following upstream changes](https://github.com/Seagey/couch-tv/compare/v0.13.40...15789c393504602d7fe2fa8b4aeb4b848029d866).
+The original release downloads below do not include Bedroom mode. With a computer bridge,
+serve the updated web files from this fork to use it on your existing home.
+
 <p align="center">
   <b>Your own home screen and phone remote for the TV.</b><br>
   Scenes with a glass clock, your apps in your order, Keep watching across apps,

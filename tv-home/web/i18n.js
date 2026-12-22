@@ -342,6 +342,8 @@
     soundscape: "Soundscape",
     screen_off: "Screen off",
     screen_off_wake_hint: "Press any button to wake",
+    bedroom_mode: "Bedroom mode",
+    bedroom_sub: "Dim Home, mute navigation clicks and pause photo changes. Auto runs {start} to {end} and for the last 15 minutes of a sleep timer.",
     smart_idle_head: "Smart Idle & OLED protection",
     smart_idle_on: "Smart Idle",
     smart_idle_on_sub: "Protect your screen and turn off idle or paused playback automatically",

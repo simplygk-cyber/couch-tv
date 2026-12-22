@@ -1101,6 +1101,10 @@
     SHAB_LOOK = typeof ST.shabbat_look === "boolean" ? ST.shabbat_look : HOME.shabbat_look !== false;   // with the times, unless switched off
     CHRISTMAS = typeof ST.christmas_look === "boolean" ? ST.christmas_look : HOME.christmas_look === true;   // seasonal Christmas theme: off unless chosen
     var mine = TV_ID || CFG.default_tv;
+    // Local to this TV, even when two homes share the same bridge or browser storage.
+    bedroomKey = "tvhome.bedroom." + (mine || "local");
+    var savedMode = kept(bedroomKey);
+    bedroomMode = BEDROOM_MODES.indexOf(savedMode) >= 0 ? savedMode : mine === "bedroom" ? "auto" : "off";
     TVCFG = (CFG.tvs || []).filter(function (t) { return t.id === mine; })[0] || (CFG.tvs || [])[0] || {};
     // no "quick" from an older bridge: the sleep timer, and the picture switch where the TV has one
     QUICK = (Array.isArray(ST.quick) ? ST.quick : TVCFG.quick || ["sleep", "picture"])
@@ -1603,7 +1607,7 @@
   }
 
   function nextPhoto() {
-    if (KEEP_PHOTO) return;
+    if (KEEP_PHOTO || bedroomActive) return;
     photo = (photo + 1) % classicPhotos().length;
     if (zone !== "shelf") showPhoto();
   }
@@ -1651,6 +1655,7 @@
     clock();
   }
   function clock() {
+    updateBedroom(minutesLeft());
     // the date line's separator: a no-break space before the dot keeps it with the word before it, so a
     // line that wraps never starts with "·" (Couch Night, launch audit 0.13.9: a town and the temperature)
     var DOT = "\u00a0· ";
@@ -3306,6 +3311,7 @@
   // and the clock tick (sun_sync) both ask again on their next turn.
   var sceneHeldSince = 0;
   function sceneMayChange() {
+    if (bedroomActive) return false;
     // Aerial backgrounds: one scene holds while the clips play, so the clock and date keep the layout
     // made for the video instead of each photo's own (the fog scene's dark date, its left-hand clock)
     if (document.documentElement.classList.contains("aerial-mode")) return false;
@@ -4642,11 +4648,22 @@
     // had "This TV is a bit slow" in it, long after it was shown once)
     toastTimer = setTimeout(function () { el.classList.remove("on"); toastTimer = setTimeout(function () { el.innerHTML = ""; }, 1000); }, MSG_MS || 9000);
   }
-  function bedtimeOn() { return HOME.bedtime_dim === true; }   // off unless config.json home.bedtime_dim is true
+  var BEDROOM_MODES = ["auto", "on", "off"];
+  var bedroomKey, bedroomMode = "off", bedroomActive = false;
+  function bedroomHours() {
+    var q = SMART_IDLE.quiet_hours;
+    return q.enabled ? q : { enabled: true, start: "22:00", end: "07:00" };
+  }
+  function updateBedroom(m) {
+    var ending = m > 0 && m <= 15;
+    bedroomActive = bedroomMode === "on" ||
+      (bedroomMode === "auto" && (ending || isQuietHours(bedroomHours())));
+    // Preserve the independent config.json timer option, even with Bedroom mode off.
+    document.documentElement.classList.toggle("bedtime-dim", bedroomActive || (HOME.bedtime_dim === true && ending));
+  }
   function refreshBedtimeDim() {
     var m = minutesLeft();
-    var dim = bedtimeOn() && m > 0 && m <= 15;
-    document.documentElement.classList.toggle("bedtime-dim", dim);
+    updateBedroom(m);
     soundscapeFollowSleep(m);
   }
   function minutesLeft() {
@@ -4656,19 +4673,11 @@
         if (nativeMin > 0) sleepEnds = Date.now() + nativeMin * 60000;
       } catch (e) {}
     }
-    if (!sleepEnds) {
-      document.documentElement.classList.remove("bedtime-dim");
-      return 0;
-    }
+    if (!sleepEnds) return 0;
     var m = Math.ceil((sleepEnds - Date.now()) / 60000);
-    if (m <= 0) {
-      sleepEnds = null;
-      document.documentElement.classList.remove("bedtime-dim");
-      return 0;
-    }
-    var dim = bedtimeOn() && m > 0 && m <= 15;
-    document.documentElement.classList.toggle("bedtime-dim", dim);
-    return m;
+    if (m > 0) return m;
+    sleepEnds = null;
+    return 0;
   }
   function nativeInputs() {
     try { return !!(TV && TV.canOpenInputs && TV.canOpenInputs()); } catch (e) { return false; }
@@ -4881,13 +4890,26 @@
     if (OFFLINE && TV && TV.setSleepTimer) {   // no bridge: the launcher keeps the timer itself; with one, the bridge does
       try { TV.setSleepTimer(minutes); } catch (e) {}
     }
+    var previous = sleepEnds;
     sleepEnds = minutes ? Date.now() + minutes * 60000 : null;   // show it straight away
     renderQuick();
     refreshBedtimeDim();
     if (!OFFLINE) {
+      ++sleepRead;
+      var save = sleepSaving = {};
       api("POST", "/api/sleep", { minutes: minutes })
-        .then(function (j) { if (j.ends !== undefined) sleepEnds = j.ends ? Date.parse(j.ends) : null; renderQuick(); refreshBedtimeDim(); })
-        .catch(function (e) { note(tBridge(e.key, e.vars, e.message)); refreshQuick(); });
+        .then(function (j) {
+          if (sleepSaving !== save) return;
+          sleepSaving = false;
+          if (j.ends !== undefined) sleepEnds = j.ends ? Date.parse(j.ends) : null;
+          renderQuick(); refreshBedtimeDim();
+        }, function (e) {
+          if (sleepSaving !== save) return;
+          sleepSaving = false;
+          sleepEnds = previous;
+          renderQuick(); refreshBedtimeDim();
+          note(tBridge(e.key, e.vars, e.message)); refreshQuick();
+        });
     }
   }
   function togglePicture() {
@@ -5265,10 +5287,21 @@
       note(tBridge(e.key, e.vars, e.message) || t("headphones_not_found"));
     });
   }
+  // A phone can change the timer while the home stays in front. Ignore a late read
+  // if the person has since used the TV remote to set a different time.
+  var sleepRead = 0, sleepSaving = false;
+  function readSleep() {
+    var seq = ++sleepRead;
+    return api("GET", "/api/sleep").then(function (j) {
+      if (seq !== sleepRead || sleepSaving) return;
+      sleepEnds = j.ends ? Date.parse(j.ends) : null;
+      refreshBedtimeDim();
+    }, function () {});
+  }
   function refreshQuick() {
     var jobs = [];
-    if (QUICK.indexOf("sleep") >= 0) {
-      jobs.push(api("GET", "/api/sleep").then(function (j) { sleepEnds = j.ends ? Date.parse(j.ends) : null; }, function () {}));
+    if (QUICK.indexOf("sleep") >= 0 || bedroomMode === "auto") {
+      jobs.push(readSleep());
     }
     if (QUICK.indexOf("picture") >= 0) {
       jobs.push(api("GET", "/api/picture").then(function (j) {
@@ -8864,6 +8897,14 @@
       rows.push({ kind: "choice", key: "look:" + id, label: t("look_" + id), sub: id === "loop" ? "" : t("look_" + id + "_sub"), checked: look === id,
         act: function () { ST.look = id; keep("tvhome.look", id); saveSettings(); } });
     });
+    var hours = bedroomHours();
+    rows.push({ kind: "cycle", key: "bedroom", label: t("bedroom_mode"),
+      sub: t("bedroom_sub", { start: dg(hours.start), end: dg(hours.end) }),
+      value: bedroomMode === "auto" ? t("hi_res_auto") : t(bedroomMode), act: function () {
+        bedroomMode = BEDROOM_MODES[(BEDROOM_MODES.indexOf(bedroomMode) + 1) % BEDROOM_MODES.length];
+        keep(bedroomKey, bedroomMode);
+        updateBedroom(minutesLeft());
+      } });
     if (look === "classic") {
       rows.push({ kind: "toggle", key: "keep-photo", label: t("keep_photo"), sub: t("keep_photo_sub"), value: KEEP_PHOTO ? t("on") : t("off"), act: function () {
         KEEP_PHOTO = !KEEP_PHOTO; ST.keep_photo = KEEP_PHOTO;
@@ -10336,6 +10377,7 @@
     if (ST.app_tiles && typeof ST.app_tiles === "object") apps.app_tiles = ST.app_tiles;
     ST = apps;
     keep("tvhome.look", null);
+    keep(bedroomKey, null);
     if (window.I18N) window.I18N.set(HOME.language || window.I18N.device());
     saveSettings();
     staticText();
@@ -10683,7 +10725,7 @@
     } catch (e) {}
   }
   function blip(dx, dy) {
-    if (!SOUND || SOUND_STYLE === "off") return;
+    if (bedroomActive || !SOUND || SOUND_STYLE === "off") return;
     if (SOUND_STYLE === "soft") { softTick(); return; }
     // On the TV: Android's own navigation sound (TVOS.tick), the one other TV launchers play.
     // It follows the TV's "system sounds" switch. 1 up, 2 down, 3 left, 4 right, 0 OK.
@@ -13189,7 +13231,12 @@
     clipWake();
     // Couch TV Studio's home widgets: the calendar, photo dates, screen time and a new day
     if (AH) { setTimeout(ahTick, 2500); setInterval(ahTick, 60000); }
-    setInterval(function () { if (!covered()) { if (!screenOffActive) renderQuick(); refreshBedtimeDim(); } }, 30000);
+    setInterval(function () {
+      if (!covered()) { if (!screenOffActive) renderQuick(); refreshBedtimeDim(); }
+      if (!OFFLINE && !covered() && bedroomMode !== "off" && !sleepSaving) {
+        readSleep().then(function () { if (active()) renderQuick(); });
+      }
+    }, 30000);
     // LG: the weekly Developer Mode extend. It asks on screen and stays until answered (this TV's
     // clock screensaver would hide anything that timed out). devResume() records an extend that just
     // happened, so the question is never asked twice.
