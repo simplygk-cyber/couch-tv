@@ -593,7 +593,7 @@ const tick = () => new Promise((r) => setImmediate(r));
   assert(/no scrim\n[^\n]*baked in, so it looks brighter than the TV's/.test(mock), 'mock.js says its cut-out has no scrim');
   ['look_loop', 'live_card', 'video_card'].forEach(function (k) {
     const count = (i18n.match(new RegExp('\\b' + k + ':', 'g')) || []).length;
-    assert.strictEqual(count, 17, `${k} must exist in all 17 languages (found ${count})`);
+    assert.strictEqual(count, 18, `${k} must exist in all 18 languages (found ${count})`);
   });
   assert.strictEqual((i18n.match(/look_loop: "Loop"/g) || []).length, 16, 'Loop is the name in every language except German');
   assert(/look_loop: "Endlosschleife"/.test(i18n), 'German calls the Loop look Endlosschleife');
@@ -833,7 +833,7 @@ console.log('Loop look version tests passed.');
   np.getBoundingClientRect = () => rect(96, 76, 565, 32);
   const ctx = {
     document: { documentElement: { dir: 'ltr' } }, touched: false,
-    LOOP: true, NIGHT: true, footballEnabled: false, LOCAL_SPOTIFY: false, SPOTIFY: {}, npSub: "btns", npScrubPos: 0, expanded: false, AMBIENT_MUSIC: false, music: { state: 'playing' }, lift: null,
+    LOOP: true, NIGHT: true, footballEnabled: false, splitRow: () => false, SPOTIFY: {}, npSub: "btns", npScrubPos: 0, expanded: false, AMBIENT_MUSIC: false, music: { state: 'playing' }, lift: null,
     zone: 'shelf', s: 0, g: 0, qi: 0, pi: 0, npI: 1, currentNpBtns: [], GRID_COLS: 12, people: 1, quick: 2, reach: true,
     shelfEls: [1, 2, 3, 4, 5], gridItems: [], PEOPLE: [{ id: 'a' }, { id: 'b' }],
     gridEls: Array.from({ length: 6 }, (_, i) => ({ getBoundingClientRect: () => rect(564 + i * 136, 912, 112, 112) })),

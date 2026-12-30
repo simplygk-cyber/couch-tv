@@ -107,6 +107,8 @@ export const api = {
   hideContinue: (id) => call('POST', '/api/continue/hide', { id }),
   config: () => call('GET', '/api/config'),
   screens: () => call('GET', '/api/screens'),
+  inputs: () => call('GET', '/api/inputs', null, 8000),
+  input: (id, name) => call('POST', '/api/input', { id, name }, 18000),
   sleep: () => call('GET', '/api/sleep'),
   key: (key, hold = false) => call('POST', '/api/key', hold ? { key, hold: true } : { key }),
   text: (text, enter = false) => call('POST', '/api/text', textBody(text, enter)),

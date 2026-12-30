@@ -22,6 +22,7 @@ import os
 import re
 import time
 
+import netread
 import rooms
 
 FILE = "direct.json"
@@ -75,7 +76,7 @@ class Direct:
 
     def _kept(self):
         try:
-            with open(self._path()) as f:
+            with open(self._path(), encoding="utf-8") as f:
                 o = json.load(f)
             return o if isinstance(o, dict) else {}
         except (OSError, ValueError):
@@ -85,7 +86,7 @@ class Direct:
         os.makedirs(self.data_dir, exist_ok=True)
         tmp = self._path() + ".tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(o, f)
         os.replace(tmp, self._path())
 
@@ -135,7 +136,7 @@ class Direct:
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=6, connect=3), cookie_jar=aiohttp.DummyCookieJar()) as s:
                 async with s.request(method, url, json=body, allow_redirects=False) as r:
-                    data = await r.content.read(limit + 1)
+                    data = await netread.up_to(r.content, limit + 1)
                     if r.status != 200 or len(data) > limit:
                         return None
                     return json.loads(data.decode("utf-8", "replace"))

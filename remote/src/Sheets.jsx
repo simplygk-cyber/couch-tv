@@ -553,6 +553,49 @@ const MORE_KEYS = [['return', 'key_return'], ['exit', 'key_exit'], ['smart_hub',
   ['guide', 'key_guide'], ['source', 'key_source'], ['channel_list', 'key_channel_list'],
   ['red', 'key_red'], ['green', 'key_green'], ['yellow', 'key_yellow'], ['blue', 'key_blue']];
 
+// Fetch only on a tap. Unmount on close or TV change so a late reply
+// cannot show the previous TV's ports or press a key on the next TV.
+function InputPicker({ onKey, kind }) {
+  const [shown, setShown] = useState(false);
+  const [ports, setPorts] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const stillHere = useRef(false);
+  useEffect(() => { stillHere.current = true; return () => { stillHere.current = false; }; }, []);
+  async function toggle() {
+    tick();
+    if (kind !== 'android') return onKey('input');
+    if (shown) { setShown(false); return; }
+    setShown(true); setBusy(true); setMessage(t('loading')); setPorts([]);
+    const id = getTvId();
+    try {
+      const res = await api.inputs();
+      if (!stillHere.current || id !== getTvId()) return;
+      const list = (res.inputs || []).filter(x => x?.id && x.name && !x.hidden);
+      setPorts(list); setMessage('');
+      if (!list.length) { setShown(false); onKey('input'); }
+    } catch (e) {
+      if (stillHere.current) setMessage(tBridge(e.key, e.vars, e.message));
+    } finally { if (stillHere.current) setBusy(false); }
+  }
+  async function choose(port) {
+    tick(); setBusy(true); setMessage(t('loading'));
+    try {
+      const r = await api.input(port.id, port.name);
+      setMessage(tBridge(r.note_key, r.note_vars, r.note || port.name));
+    } catch (e) { setMessage(tBridge(e.key, e.vars, e.message)); }
+    finally { setBusy(false); }
+  }
+  return <>
+    <button className="tile glass" disabled={busy} aria-expanded={shown} onClick={toggle}><Ic.Input /> {t('input')}</button>
+    {shown && <div className="input-picker">
+      <div className="chips-row chips-wrap">{ports.map(port =>
+        <button className="chip glass" key={port.id} disabled={busy} onClick={() => choose(port)}>{port.name}</button>)}</div>
+      {message && <p className="note" role="status">{message}</p>}
+    </div>}
+  </>;
+}
+
 export const MoreSheet = forwardRef(function MoreSheet({ open, onClose, sleepEnds, onSleep, onKey, onText, canEnter, enter, onEnter, sleepError, tvs, tvId, onTv, canMove, onMove, picture, pictureInfo, onPicture, onArrange, onPeople, onKids, onDesign, canSendDesign = true, kind, onScene }, ref) {
   const [typed, setTyped] = useState('');
   const sheetEl = useRef(null);
@@ -649,7 +692,7 @@ export const MoreSheet = forwardRef(function MoreSheet({ open, onClose, sleepEnd
 
       <div className="more-grid">
         <button className="tile glass" onClick={() => { tick(); onKey('captions'); }}><Ic.Captions /> {t('subtitles')}</button>
-        <button className="tile glass" onClick={() => { tick(); onKey('input'); }}><Ic.Input /> {t('input')}</button>
+        <InputPicker key={open ? tvId || 'default' : 'closed'} onKey={onKey} kind={kind} />
         <button className="tile glass" onClick={() => { tick(); onKey('settings'); }}><Ic.Gear /> {t('settings')}</button>
       </div>
       <div className="arrange-pair">

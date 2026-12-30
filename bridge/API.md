@@ -14,7 +14,7 @@ changes, the change is written here first, with a dated note at the bottom.
 | API | everything under `/api/` |
 
 - Plain HTTP on the home network. Never put the bridge on the internet or forward a router port to it.
-- Optional pairing key: set `"pairing_key"` under `"bridge"` in `config.json`. When enabled, protected endpoints require `Authorization: Bearer <key>`, `X-API-Key: <key>`, or `?token=<key>`. Wrong keys are limited on every endpoint, `/api/pair` included: after 5 different wrong keys from one address within 60 seconds, that address gets `429` for the rest of the minute. The same wrong key repeated counts once, and the bridge computer itself (loopback) is never limited. `X-Forwarded-For` is ignored.
+- Optional pairing key: set `"pairing_key"` under `"bridge"` in `config.json`. When enabled, protected endpoints require `Authorization: Bearer <key>`, `X-API-Key: <key>`, or, for `GET` and `HEAD` only, `?token=<key>`. Wrong keys are limited on every endpoint, `/api/pair` included: after 5 different wrong keys from one address within 60 seconds, that address gets `429` for the rest of the minute. The same wrong key repeated counts once, and the bridge computer itself (loopback) is never limited. `X-Forwarded-For` is ignored.
 - DNS rebinding: a request whose `Host` is a name the bridge does not know gets `403`. Any IP address, any `.local` name, `localhost`, `bridge.host` and `bridge.fallback_hosts` are known; a request with no `Host` header (a script) passes.
 - CORS is restricted to the bridge's own origin, local dev origins (5173), and the TV homes' origins (`null`, `file://`, `home.tvos.invalid`). A page served by the bridge under the address the request went to counts as the bridge's own origin. Requests from any other origin get `403` and never reach a handler.
 - **Why "null" in the origin list matters:** TV apps (Android WebView, webOS, Tizen) load from local files and send `Origin: null`. Browsers also send `Origin: null` for requests from sandboxed `<iframe>` elements. Because of this browser behavior, an origin allowlist alone cannot block a malicious web page from sending `Origin: null` requests. The pairing key (`pairing_key`) is what truly protects the bridge from malicious cross-origin requests.
@@ -84,6 +84,12 @@ Open without authentication. Reports bridge and TV connectivity, and whether the
 {"ok": true, "tv_connected": true, "adb": false, "version": "1", "auth": "ok", "paired": true}
 ```
 `adb` tells you if the ADB features (screenshot, deep links that need it) are switched on.
+
+### `GET /api/watch-health` and `GET /api/diagnostics` (on-TV app only)
+Both need a paired phone. No button shows them yet: open the address in the paired phone's browser.
+`watch-health` reports the Home button watch (listed, connected, declined, last repair) and a tip for
+some brands. `diagnostics` reports the TV's model, Android level, memory, screen size, app version and
+the same on/off flags, to paste into a bug report. Neither holds a key, token, serial or address.
 
 ### `POST /api/pair`
 Pair a phone remote or client with the bridge when `pairing_key` is set in `config.json`.
@@ -778,8 +784,9 @@ is optional:
 | `glass_focus` | Glass app icons, the focused app: `colour` or `glass`. |
 | `now_playing` | The Now playing card: `true` or `false`. |
 | `nav_sound` | The navigation sound: `system`, `soft` or `off`. |
+| `focus_return` | Where Up and Down land between the dock and the cards above it: `nearest`, `smart` or `row`. |
 | `video`, `video_url` | The video background on or off, and its link (`http://` or `https://`, an MP4 or MOV). `""` means the link was removed on the TV, and then wins over `home.video_url`. |
-| `scene_order`, `scenes_off` | Every scene in order, and the ones switched off. Ids are the five scene names and `p-<id>` for a photo. |
+| `scene_order`, `scenes_off` | Every scene in order, and the ones switched off. Ids are the scene names (docs/CONFIG.md, `scenes`) and `p-<id>` for a photo. |
 | `scene_seconds`, `clock` | 5 to 3600; `12h` or `24h`. |
 | `sun_sync` | Follow the sun on or off: `true` or `false`. |
 | `ambient_weather`, `ambient_sun_grade` | Weather effects over the scenes, and the sun's colour grade. `ambient_sun_grade`: `true` or `false`. `ambient_weather`: `true` (rain, snow and fog follow the real weather), `"snow"` or `"rain"` (that effect shows all the time, whatever the weather), or `false`. Both off unless chosen. |

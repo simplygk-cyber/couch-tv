@@ -152,7 +152,8 @@
       title_mode: "pingpong", show_app: true, align: "classic", mini_align: "classic", mini_art: "wide",
       scrub_bar: true, show_shuffle_repeat: true, adaptive_tint: true, waveform: true,
       card_style: "compact", show_up_next: true, show_jump_app: true,
-      show_sleep_timer: true, show_audio_output: true, separate_row: true, sync_theme_colors: false
+      show_sleep_timer: true, show_audio_output: true, separate_row: true, wide_card: false, sync_theme_colors: false,
+      pop_up: false, card_buttons: [], card_width: "wide", card_hold: true, pop: {}
     };
   var KW_POSTER = false;   // Night: Keep watching as Classic poster tiles, not wide cards (home.keep_watching_style, #192)
   // Keep watching follows the app the remote is on (home.shelf_follows_app), off unless switched on
@@ -375,12 +376,18 @@
 
   // The focused tile's sway and glint play for a few seconds after the focus moves, then hold still: a
   // running animation makes the TV draw the whole screen every frame (60 to 22 frames a second on a 2 GB
-  // TV with frosted panels), and a still home costs nothing. Any key or pointer move starts them again.
-  var SETTLE_MS = 6000, settleTimer = 0;
+  // TV with frosted panels), and a still home costs nothing. Any key or pointer move starts them again, but only
+  // once the remote has rested for HOLD_MS: started on the press itself, they drew the whole screen again on every
+  // frame of the move along the row (docs/PERFORMANCE.md, "The dock while the remote moves").
+  var SETTLE_MS = 6000, HOLD_MS = 900, settleTimer = 0;
   function unsettle() {
-    document.documentElement.classList.remove("settled");
+    var c = document.documentElement.classList;
+    if (!c.contains("settled")) c.add("settled");   // held still, in the pose the sway starts from
     clearTimeout(settleTimer);
-    settleTimer = setTimeout(function () { document.documentElement.classList.add("settled"); }, SETTLE_MS);
+    settleTimer = setTimeout(function () {
+      c.remove("settled");
+      settleTimer = setTimeout(function () { c.add("settled"); }, SETTLE_MS);
+    }, HOLD_MS);
   }
   // pointer events came in Chrome 55: webOS 4 (Chrome 53) reports the Magic Remote as a mouse only
   var PTR = window.PointerEvent ? "pointer" : "mouse";
@@ -520,11 +527,13 @@
     moon: '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>',
     cloud: '<svg viewBox="0 0 24 24"><path d="M17.5 19H8a4 4 0 1 1 .9-7.9A5.5 5.5 0 0 1 19.4 12a3.5 3.5 0 0 1-1.9 7z"/></svg>',
     rain: '<svg viewBox="0 0 24 24"><path d="M17.5 15H8a4 4 0 1 1 .9-7.9A5.5 5.5 0 0 1 19.4 8a3.5 3.5 0 0 1-1.9 7z"/><path d="M9 18l-1 2.5M13 18l-1 2.5M17 18l-1 2.5"/></svg>',
+    snow: '<svg viewBox="0 0 24 24"><path d="M17.5 15H8a4 4 0 1 1 .9-7.9A5.5 5.5 0 0 1 19.4 8a3.5 3.5 0 0 1-1.9 7z"/><path d="M8.5 18.5v.01M12.5 18.5v.01M16.5 18.5v.01M10.5 21.5v.01M14.5 21.5v.01"/></svg>',
     storm: '<svg viewBox="0 0 24 24"><path d="M17.5 15H8a4 4 0 1 1 .9-7.9A5.5 5.5 0 0 1 19.4 8a3.5 3.5 0 0 1-1.9 7z"/><path d="M12.5 15.5 10.5 19h3l-2 3.5"/></svg>'
   };
   function wxIcon(w) {
     var c = w.code;
     if (c >= 95) return WX.storm;
+    if (WMO_KEY[c] === "wx_snow") return WX.snow;
     if (c >= 51) return WX.rain;
     if (c >= 3 || c === 45 || c === 48) return WX.cloud;
     return w.is_day ? WX.sun : WX.moon;
@@ -552,7 +561,7 @@
   // rows without activating the focused app.
   function idlePhotoAllowed() {
     return IDLE_PHOTO_SECONDS > 0 && !kidsOn() && !document.hidden && !screenOffActive && !expanded && !lift &&
-      ["grid", "shelf", "live", "people", "quick", "np"].indexOf(zone) >= 0;
+      ["grid", "shelf", "live", "people", "quick", "np", "musicpop"].indexOf(zone) >= 0;
   }
   function resetIdlePhoto() {
     clearTimeout(idlePhotoTimer);
@@ -563,6 +572,7 @@
     idlePhotoTimer = setTimeout(function () {
       idlePhotoTimer = null;
       if (!idlePhotoAllowed()) return;
+      if (zone === "musicpop") musicPopClose();
       idlePhotoActive = true;
       document.documentElement.classList.add("idle-photo");
     }, IDLE_PHOTO_SECONDS * 1000);
@@ -579,7 +589,7 @@
     var root = document.documentElement;
     return saverMinutes() > 0 && root.classList.contains("aerial-mode") && root.classList.contains("aerial-clip") && !kidsOn() &&
       !document.hidden && !screenOffActive && !idleAmbientActive && !expanded && !lift &&
-      ["grid", "shelf", "live", "people", "quick", "np"].indexOf(zone) >= 0;
+      ["grid", "shelf", "live", "people", "quick", "np", "musicpop"].indexOf(zone) >= 0;
   }
   function saverTag() {
     var tEl = $("aerial-saver-time"), pEl = $("aerial-saver-place"), tag = $("aerial-saver-tag");
@@ -595,6 +605,7 @@
     SAVER.timer = null;
     // a menu, Home settings or an app was up when it was due: look again in a minute
     if (!saverAllowed()) { if (saverMinutes() > 0) SAVER.timer = setTimeout(saverOn, 60000); return; }
+    if (zone === "musicpop") musicPopClose();
     SAVER.active = true;
     SAVER.pos = Math.floor(Math.random() * 4);
     saverTag();
@@ -805,8 +816,9 @@
         x.onload = function () {
           if (x.status !== 200 || !x.response || x.response.byteLength > 2 * 1024 * 1024) return;
           var up = new XMLHttpRequest();
-          up.open("POST", API + "/api/photos" + (KEY ? "?key=" + encodeURIComponent(KEY) : ""));
+          up.open("POST", API + "/api/photos");
           up.setRequestHeader("Content-Type", "image/jpeg");
+          if (KEY) up.setRequestHeader("X-API-Key", KEY);
           up.onload = function () { var r = null; try { r = JSON.parse(up.responseText); } catch (e) {} if (r && r.ok && r.photo && r.photo.id && r.photo.file) addAccountPhoto(pid, r.photo.id, r.photo.file, "", day); };
           up.send(x.response);
         };
@@ -1104,6 +1116,8 @@
     // Local to this TV, even when two homes share the same bridge or browser storage.
     bedroomKey = "tvhome.bedroom." + (mine || "local");
     var savedMode = kept(bedroomKey);
+    var brightness = kept(bedroomKey + ".wallpaper");
+    setWallpaper(WALLPAPER.indexOf(brightness) >= 0 ? brightness : mine === "bedroom" ? 50 : 100);
     bedroomMode = BEDROOM_MODES.indexOf(savedMode) >= 0 ? savedMode : mine === "bedroom" ? "auto" : "off";
     TVCFG = (CFG.tvs || []).filter(function (t) { return t.id === mine; })[0] || (CFG.tvs || [])[0] || {};
     // no "quick" from an older bridge: the sleep timer, and the picture switch where the TV has one
@@ -1122,8 +1136,7 @@
     // not in the Loop look: its material is its own (app.css, the Loop section), and the Night glass rules
     // on html.glass outrank it (a slab behind the dock, a pill behind the date line, the glass tint on the
     // quick buttons); the Glass setting is kept for the next Night look
-    document.documentElement.classList.toggle("glass", GLASS !== "off" && !LOOP);
-    document.documentElement.classList.toggle("glass-lite", GLASS === "lite" && !LOOP);
+    glassOn();
     // Lighter home: what was chosen in Home settings, else home.lighter, else on for a WebView with no
     // CSS grid (Android 6 and older, a 1 GB box), where blur, soft shadows and drift make it crawl (#59);
     // with none of those, lowEnd() turns it on by itself on a TV it finds low end.
@@ -1140,11 +1153,13 @@
     // the song playing on this TV with no computer: Spotify when config.json asks (spotify_player), or any music app once the TV has
     // given Couch TV media session access (Couch TV Setup grants it from the computer; TV.musicAccess, lane D 28 Nov 2026)
     LOCAL_SPOTIFY = !!(OFFLINE && !STANDALONE && TV && TV.spotifyMusic && (HOME.spotify_player === true || musicAccess()));
-    spotifyRow();
     // config.json's spotify block, with each key Home settings saved on top: one saved row (Card alignment, say)
     // never hides the rest of config.json's block, such as enabled
     var spRaw = {}, spSrc = [(CFG && CFG.spotify) || {}, ST.spotify || {}];
     spSrc.forEach(function (o) { if (o && typeof o === "object") Object.keys(o).forEach(function (k) { spRaw[k] = o[k]; }); });
+    // the pop-up's own block too: one choice saved on the TV never freezes the others
+    var popRaw = {};
+    spSrc.forEach(function (o) { if (o && o.pop && typeof o.pop === "object") Object.keys(o.pop).forEach(function (k) { popRaw[k] = o.pop[k]; }); });
     SPOTIFY = {
       enabled: typeof spRaw.enabled === "boolean" ? spRaw.enabled : false,
       show_card: typeof spRaw.show_card === "boolean" ? spRaw.show_card : true,
@@ -1166,9 +1181,18 @@
       show_sleep_timer: typeof spRaw.show_sleep_timer === "boolean" ? spRaw.show_sleep_timer : true,
       show_audio_output: typeof spRaw.show_audio_output === "boolean" ? spRaw.show_audio_output : true,
       separate_row: (spRaw.separate_row === false || spRaw.separate_row === "kw") ? "kw" : (spRaw.separate_row === "none" ? "none" : "np"),
-      sync_theme_colors: typeof spRaw.sync_theme_colors === "boolean" ? spRaw.sync_theme_colors : false
+      wide_card: spRaw.wide_card === true,
+      sync_theme_colors: typeof spRaw.sync_theme_colors === "boolean" ? spRaw.sync_theme_colors : false,
+      pop_up: spRaw.pop_up === true,
+      card_buttons: (Array.isArray(spRaw.card_buttons) ? spRaw.card_buttons : []).filter(function (b, i, all) {
+        return ["previous", "play_pause", "next"].indexOf(b) >= 0 && all.indexOf(b) === i;
+      }),
+      card_width: spRaw.card_width === "slim" ? "slim" : "wide",
+      card_hold: spRaw.card_hold !== false,
+      pop: window.MusicPop ? MusicPop.norm(popRaw) : popRaw   // music-pop.js knows the choices and their defaults
     };
     applySpotifyAlign();
+    spotifyRow();
     // the Keep watching row: Home settings win over home.keep_watching; off hides it and stops fetching it
     KW_ON = typeof ST.keep_watching === "boolean" ? ST.keep_watching : HOME.keep_watching !== false;
     // an Inputs tile first in the dock (#154): Home settings win over home.input_tile; off unless switched on
@@ -1194,9 +1218,11 @@
     var rawScale = Number(ST.text_scale != null ? ST.text_scale : HOME.text_scale);
     var TEXT_SCALE = isFinite(rawScale) && rawScale > 0 ? Math.max(1, Math.min(1.3, Math.round(rawScale * 100) / 100)) : 1;
     document.documentElement.style.setProperty("--text-scale", String(TEXT_SCALE));
+    fitShort();
     var HIGH_CONTRAST = typeof ST.high_contrast === "boolean" ? ST.high_contrast : HOME.high_contrast === true;
     document.documentElement.classList.toggle("high-contrast", HIGH_CONTRAST);
     START_FOCUS = ["people", "apps", "keep_watching"].indexOf(ST.start_focus || HOME.start_focus) >= 0 ? (ST.start_focus || HOME.start_focus) : "keep_watching";   // main content first (emu-send 1128 finding 5); people stays a choice in Home settings
+    FOCUS_RETURN = ["smart", "row"].indexOf(ST.focus_return || HOME.focus_return) >= 0 ? (ST.focus_return || HOME.focus_return) : "nearest";
     glassClasses();
     // a link set in Home settings wins over home.video_url; one from config.json alone means on
     VIDEO_URL = typeof ST.video_url === "string" ? ST.video_url : typeof HOME.video_url === "string" ? HOME.video_url : "";
@@ -1304,6 +1330,10 @@
     var n = parseInt(ST.glass_amount != null ? ST.glass_amount : HOME.glass_amount, 10);
     return n >= 1 && n <= 5 ? n : 3;
   }
+  function glassOn() {
+    document.documentElement.classList.toggle("glass", GLASS !== "off" && !LOOP);
+    document.documentElement.classList.toggle("glass-lite", GLASS === "lite" && !LOOP);
+  }
   function glassClasses() {
     var r = document.documentElement;
     for (var i = 1; i <= 5; i++) r.classList.toggle("ga-" + i, GLASS_AMT === i);
@@ -1388,6 +1418,9 @@
     if (!src) return;
     img.setAttribute("data-src", src);
     img.setAttribute("data-retry", String(n + 1));
+    // not drawn until a try loads: the browser would show its broken picture icon meanwhile (app.css)
+    img.classList.add("kw-wait");
+    if (!n) img.addEventListener("load", function () { img.classList.remove("kw-wait"); });
     setTimeout(function () {
       // the row was drawn again meanwhile, with a new picture (not isConnected: Chrome 53, webOS 4, lacks it)
       if (!document.documentElement.contains(img)) return;
@@ -1403,6 +1436,7 @@
     if (ban) {
       img.setAttribute("data-banner", "1");
       img.setAttribute("data-err", "kwgone");
+      img.classList.remove("kw-wait");
       img.classList.add("kw-banner");
       img.src = ban;
       return;
@@ -1442,7 +1476,7 @@
   }
   function save() {
     if (MOCK || PREVIEW || OFFLINE) return;
-    var j = JSON.stringify({ showsBy: data.showsBy, videosBy: data.videosBy, screens: data.screens, order: data.order });
+    var j = JSON.stringify({ showsBy: data.showsBy, videosBy: data.videosBy, screens: data.screens, order: data.order && data.order.design ? data.order.was : data.order });
     try { localStorage.setItem(CACHE_KEY, j); } catch (e) {}
     try { if (TV && TV.keep) TV.keep(CACHE_KEY, j); } catch (e) {}
   }
@@ -1579,6 +1613,7 @@
       next.classList.add("on");
       prev.classList.remove("on");
       bgShown = url;
+      musicPopNewPhoto();
     };
     pre.src = url;
   }
@@ -1607,7 +1642,7 @@
   }
 
   function nextPhoto() {
-    if (KEEP_PHOTO || bedroomActive) return;
+    if (KEEP_PHOTO || TUNE || bedroomActive) return;
     photo = (photo + 1) % classicPhotos().length;
     if (zone !== "shelf") showPhoto();
   }
@@ -1667,7 +1702,8 @@
     var c24 = CD ? CD.clock24(CLOCK24) : CLOCK24;   // a design's clock format wins (design.js)
     var hm = dg(c24 ? (h < 10 ? "0" : "") + h + ":" + mm : (h % 12 || 12) + ":" + mm);
     var clockText = hm + secondsMarkup(d) + (c24 ? "" : "<small>" + esc(h < 12 ? t("am") : t("pm")) + "</small>");
-    $("time").innerHTML = clockText;
+    var timeEl = $("time");
+    if (timeEl.innerHTML !== clockText) timeEl.innerHTML = clockText;
     var loc = window.I18N ? window.I18N.locale() : "en-AU";
     var lang = window.I18N ? window.I18N.lang() : "en";
     var day = d.toLocaleDateString(loc, { weekday: "long", day: "numeric", month: "long" });
@@ -1683,19 +1719,21 @@
     if (lang === "ro" && (place || w)) {
       var weatherParts = [place, w && tempText(w.temp), w && wxText(w)].filter(Boolean);
       date.classList.add("weather-lines");
-      date.innerHTML = '<span class="dline"><span class="date-label">' + esc(day) +
+      var roHtml = '<span class="dline"><span class="date-label">' + esc(day) +
         '</span><span class="wx">' + weatherParts.map(esc).join(DOT) + "</span></span>";
+      if (date.innerHTML !== roHtml) date.innerHTML = roHtml;
     } else {
       date.classList.remove("weather-lines");
       var bar = DATE_BARS ? '<i class="vbar"></i>' : "";
-      date.innerHTML = '<span class="dline">' + esc(day) + (w ? '<span class="wx">' + bar +
+      var dateHtml = '<span class="dline">' + esc(day) + (w ? '<span class="wx">' + bar +
         (place ? '<span class="wx-place">' + (DATE_BARS ? town(place) + bar : DOT + town(place) + DOT) + "</span>" : "") + wxIcon(w) + esc(tempText(w.temp)) +
         '<span class="ww">' + (DATE_BARS ? " " : DOT) + esc(wxText(w)) + "</span></span>" : "") +
         // no town yet (never a made up one): say once, in the weather's place, where to pick it
         (!w && NIGHT && WX_SHOW && !CD && !wxPlaceSet() ? '<span class="wx wx-ask">' + bar + (DATE_BARS ? "" : DOT) + esc(t("wx_ask", { home: t("gear_home"), loc: t("sec_phone") })) + "</span>" : "") + "</span>";
+      if (date.innerHTML !== dateHtml) date.innerHTML = dateHtml;
     }
     var ic = $("idle-clock"), idate = $("idle-date"), iwx = $("idle-wx");
-    if (ic) ic.innerHTML = clockText;
+    if (ic && ic.innerHTML !== clockText) ic.innerHTML = clockText;
     if (idate) idate.textContent = day;
     if (iwx) {
       var wIdle = WX_SHOW && data.weather && data.weather.temp != null ? data.weather : null;
@@ -1735,11 +1773,20 @@
     { id: "golden", photo: "scene-golden", fg: true, glass: true },
     { id: "water", photo: "scene-water", fg: false, glass: true, water: 0.55 },   // the underside of the surface
     { id: "fog", photo: "scene-fog", fg: true, glass: true },
-    { id: "dawn", photo: "scene-dawn", fg: true, glass: true }
+    { id: "dawn", photo: "scene-dawn", fg: true, glass: true },
+    // More wallpapers, off until someone switches them on (more: true; asked for on Instagram, Dec 2026). They have
+    // no 4K copies and no rules of their own in app.css: x, y and size place the clock (shares of the screen), the
+    // same way as your own scenes. The hyphen keeps their ids apart from yours, which are letters and digits.
+    { id: "w-aurora", photo: "scene-w-aurora", fg: false, glass: true, more: true, x: "centre", y: 0.12, size: 0.37 },
+    { id: "w-dunes", photo: "scene-w-dunes", fg: true, glass: true, more: true, x: "centre", y: 0.22, size: 0.37 },
+    { id: "w-palms", photo: "scene-w-palms", fg: true, glass: true, more: true, x: "centre", y: 0.19, size: 0.37 },
+    { id: "w-pines", photo: "scene-w-pines", fg: true, glass: true, more: true, x: "centre", y: 0.16, size: 0.37 },
+    { id: "w-lavender", photo: "scene-w-lavender", fg: true, glass: true, more: true, x: "centre", y: 0.2, size: 0.37 },
+    { id: "w-coast", photo: "scene-w-coast", fg: true, glass: true, more: true, x: "centre", y: 0.13, size: 0.37 }
   ];
   var BUILT_IN = SCENE_LIB.slice();   // readConfig() adds your own scenes to SCENE_LIB
   var BING_SCENE = { id: "bing-daily", photo: "scene-night", own: true, dailyBing: true };
-  var SCENES = SCENE_LIB.slice(), SCENE_MS = 20000, SUN_SYNC = false;
+  var SCENES = SCENE_LIB.filter(function (s) { return !s.more; }), SCENE_MS = 20000, SUN_SYNC = false;
   var scene = 0, sceneEls = [], glassShown = "", lastKeyAt = 0;
 
   // Your own scenes (home.my_scenes in config.json), made with tools/make-scene.py: the photo, glass
@@ -1758,8 +1805,8 @@
       // the top of the clock, as a share of the screen height. The digits' ink ends 0.92 of the
       // font size below it (Antonio; Inter 0.77), and must end above Keep watching, as on the
       // waterline scene; with the date below, the date must fit too.
-      var y = share(c.y, 0.12, 0.6, 0.14);
-      y = Math.max(0.12, Math.min(y, 0.62 - (inter ? 0.77 : 0.92) * size - (below ? 0.06 : 0)));
+      var y = share(c.y, 0.07, 0.6, 0.14);   // 0.07: the date line above still clears the top edge
+      y = Math.max(0.07, Math.min(y, 0.62 - (inter ? 0.77 : 0.92) * size - (below ? 0.06 : 0)));
       // Optional web URL (http/https) lets own scenes load without rebuilding the APK (#198).
       var src = typeof m.url === "string" && /^https?:\/\/\S+$/i.test(m.url.trim()) ? m.url.trim() : "";
       // cutout: true only when make-scene.py made the cut-out (scene-<id>-fg.webp); without it the
@@ -1769,6 +1816,8 @@
         x: ["left", "right"].indexOf(c.x) >= 0 ? c.x : "centre", y: y, size: size,
         inter: inter, weight: Math.round(share(c.weight, 100, 900, 600) / 100) * 100,
         below: below, dark: m.text === "dark",
+        // date_align: "centre" puts the date line centred over a left or right clock (fitDate)
+        dcentre: m.date_align === "centre" && ["left", "right"].indexOf(c.x) >= 0,
         // video: true plays backgrounds/mine/scene-<id>.mp4 (muted, looping) over the photo, under
         // the cut-out and the clock, while this scene is the one on screen
         video: !src && m.video === true,
@@ -1778,7 +1827,7 @@
     });
     return out;
   }
-  function sceneClass(s) { return s.own ? "own" : s.mine ? "mine" : s.id; }
+  function sceneClass(s) { return s.own ? "own" : s.mine || s.more ? "mine" : s.id; }
 
   // The household's own photos (Home settings, "Your photos") are scenes too, with no cut-out and
   // no glass copy: the clock's fill is the photo itself, frosted in app.css (.s-own).
@@ -1803,15 +1852,17 @@
       order = ST.scene_order.filter(uniq);
       order = order.concat(ids.filter(function (id) { return order.indexOf(id) < 0; }));
       off = (Array.isArray(ST.scenes_off) ? ST.scenes_off : []).filter(function (id) { return ids.indexOf(id) >= 0; });
+      // an order saved before the more: true scenes came does not name them: they stay off until picked
+      off = off.concat(BUILT_IN.filter(function (x) { return x.more && ST.scene_order.indexOf(x.id) < 0 && off.indexOf(x.id) < 0; }).map(function (x) { return x.id; }));
     } else if (ids.indexOf(BING_SCENE.id) >= 0) {
       order = ids;
       off = ids.filter(function (id) { return id !== BING_SCENE.id; });
     } else {
       // your own scenes (home.my_scenes) are always on: listed in home.scenes they go where they
-      // are listed, otherwise after the built-in ones
+      // are listed, otherwise after the built-in ones. The more: true scenes are off until picked.
       var lib = SCENE_LIB.map(function (x) { return x.id; }), builtIn = BUILT_IN.map(function (x) { return x.id; });
       var pick = (HOME.scenes || []).filter(function (id, i, a) { return lib.indexOf(id) >= 0 && a.indexOf(id) === i; });
-      if (!pick.length) pick = builtIn;
+      if (!pick.length) pick = BUILT_IN.filter(function (x) { return !x.more; }).map(function (x) { return x.id; });
       order = pick.concat(ids.filter(function (id) { return pick.indexOf(id) < 0; }));
       off = builtIn.filter(function (id) { return pick.indexOf(id) < 0; });
     }
@@ -1827,7 +1878,7 @@
       el.innerHTML = '<img class="sbg" alt="">' + (s.video ? '<video class="svid" muted loop playsinline preload="none"></video>' : "") +
         '<div class="shade"></div><div class="gclock"></div>' +
         (s.water ? '<div class="gclock under"></div>' : "") + (s.fg ? '<img class="fg" alt="">' : "");
-      if (s.mine) {   // your own scene: its clock from config.json (app.css, "your own scenes")
+      if (s.mine || s.more) {   // your own scene: its clock from config.json (app.css, "your own scenes"); more: from SCENE_LIB
         el.className += " x-" + s.x + (s.inter ? " f-inter" : "") + (s.dark ? " t-dark" : "");
         el.style.setProperty("--my-top", s.y * 100 + "vh");
         el.style.setProperty("--my-size", s.size * 100 + "vh");
@@ -1943,8 +1994,8 @@
         var lo = bgPath(s.photo, ".jpg", false), hi = bgPath(s.photo, ".jpg", true);
         if (hi !== lo) sbg.onerror = function () { sbg.onerror = null; sbg.src = lo; };
         sbg.src = hi;
-      } else sbg.src = bgPath(s.photo, ".jpg", true);
-      if (s.fg) el.querySelector(".fg").src = bgPath(s.photo + "-fg", ".webp", !s.mine);
+      } else sbg.src = bgPath(s.photo, ".jpg", !s.more);
+      if (s.fg) el.querySelector(".fg").src = bgPath(s.photo + "-fg", ".webp", !s.mine && !s.more);
       el.classList.add("ready");
       // decoded now, while the scene waits at opacity 0, rather than when its fade starts
       Array.prototype.forEach.call(el.querySelectorAll("img"), function (img) { if (img.decode && img.src) img.decode().catch(function () {}); });
@@ -2516,7 +2567,7 @@
     if (AER.stillWant === clip.name) return;
     AER.stillWant = clip.name;
     // a different clip's still on screen stays until this one is ready (the clip after a clip change)
-    img.onload = function () { if (AER.stillWant === clip.name) AER.still = clip.name; };
+    img.onload = function () { if (AER.stillWant === clip.name) AER.still = clip.name; musicPopNewPhoto(); };
     img.onerror = function () { if (AER.stillWant === clip.name) AER.still = ""; };
     if (!document.documentElement.classList.contains("aerial-still")) AER.still = "";
     img.src = AER.base + "poster/" + encodeURIComponent(clip.name);
@@ -2991,12 +3042,14 @@
   }
   function swapScene(i, prev) {
     scene = i;
+    if (TUNE) window.CouchTune.photo();   // its glass fades with the scene
     var date = $("date");
+    var s = SCENES[i];   // read now: the list may be another one by then (tuneScenes)
     date.classList.add("swap");
     setTimeout(function () {
-      var s = SCENES[i], root = document.documentElement, cls = " scene-" + sceneClass(s);
-      if (s.mine) {   // the date follows your own scene's clock
-        cls += " mine-" + s.x + (s.below ? " mine-below" : "") + (s.inter ? " mine-inter" : "") + (s.dark ? " mine-dark" : "");
+      var root = document.documentElement, cls = " scene-" + sceneClass(s);
+      if (s.mine || s.more) {   // the date follows your own scene's clock
+        cls += " mine-" + s.x + (s.below ? " mine-below" : "") + (s.inter ? " mine-inter" : "") + (s.dark ? " mine-dark" : "") + (s.dcentre ? " mine-dcentre" : "");
         root.style.setProperty("--my-top", s.y * 100 + "vh");
         root.style.setProperty("--my-size", s.size * 100 + "vh");
       }
@@ -3017,6 +3070,7 @@
     setTimeout(function () {
       sceneEls.forEach(function (el, k) { if (k !== scene) el.classList.remove("out"); if (k !== scene && k !== pendingScene && (lead > 2000 || k !== nextFrom(scene))) unreadyScene(k); });
       sceneVideos(true);   // the old scene's clip stops now it has faded out; this one's starts
+      musicPopNewPhoto();
     }, 2000);
     clearTimeout(preReadyTimer);
     preReadyTimer = setTimeout(function () {
@@ -3024,6 +3078,9 @@
       // one only fetched and decoded a hidden photo and cut-out (340 ms of decoding), and with the page's timers held
       // while an app was in front, it landed on the way back, just as the clip was starting again.
       if (document.documentElement.classList.contains("aerial-mode")) return;
+      // The TV asleep or an app in front: no second full picture is decoded for a home nobody sees. The next turn
+      // (showScene) readies its own scene and waits for its photo.
+      if (covered()) return;
       var next = nextFrom(scene);
       if (SUN_SYNC) { var idx = SCENES.map(function (x) { return x.id; }).indexOf(sunTargetScene()); if (idx >= 0) next = idx; }
       if (next !== scene) readyScene(next);
@@ -3036,17 +3093,85 @@
   // the top bar. It never slides sideways for them, which took it off the clock: the date and the
   // scene's clock move down together, under the top bar. Only a line wider than the screen then drops
   // the weather's words, then the weather. The Loop look (no scene clock) still makes room sideways.
+  // Larger text (home.text_scale) or a screen wider than 16:9 leaves fewer rem from top to bottom than the
+  // 67.5 the Night look is drawn for. Its cards are placed from the top and its dock from the bottom, so the
+  // cards went under the dock (#553). html.short moves the cards up by what is missing (--short) and draws
+  // the clock smaller by the same share of the room above them (--fit). A 16:9 screen with normal text never
+  // gets the class; a pixel or two of rounding (1366x768) does not count.
+  // Under 50 rem (larger text on an ultra-wide screen) that share is too little for the date, the people and the
+  // clock: html.tiny puts the date on the top line, and the clock (--tiny) in what is left above the row's heading.
+  function fitShort() {
+    var root = document.documentElement, rem = parseFloat(getComputedStyle(root).fontSize) || innerWidth / 120;
+    var miss = 67.5 * rem - innerHeight, on = miss > 0.1 * rem;
+    var fit = Math.max(0.4, 1 - miss / (40 * rem)), tiny = on && innerHeight < 50 * rem;
+    root.classList.toggle("short", on);
+    root.classList.toggle("tiny", tiny);
+    // the heading is 40 rem down without --short, the clock starts at 4.5, and its digits are up to 0.85 of its size
+    if (tiny) root.style.setProperty("--tiny", Math.min(25 * fit * rem, (34.25 * rem - miss) / 0.85).toFixed(1) + "px");
+    else root.style.removeProperty("--tiny");
+    // the Loop look: its row is 37.25 rem down without --short, and its clock (15 rem, line height 0.9) ends a rem
+    // above it. The clock starts at 7.75, and with html.tiny at 3.5, where the row stands 1.2 lower. Over the More
+    // apps panel (--loop-clock-more) it also leaves room for the hint
+    [["--loop-clock", tiny ? 33.95 : 28.5], ["--loop-clock-more", 24]].forEach(function (c) {
+      if (on) root.style.setProperty(c[0], Math.max(0, Math.min(15 * rem, (c[1] * rem - miss) / 0.9)).toFixed(1) + "px");
+      else root.style.removeProperty(c[0]);
+    });
+    if (on) {
+      root.style.setProperty("--short", miss.toFixed(1) + "px");
+      root.style.setProperty("--fit", fit.toFixed(4));
+    } else { root.style.removeProperty("--short"); root.style.removeProperty("--fit"); }
+  }
+  window.addEventListener("resize", fitShort);
+
+  // Larger text (home.text_scale) leaves fewer than 120 rem from side to side, and a full dock is 105 (the Loop
+  // look 107 with the first and last app's names, its More apps panel 111): it ran off both sides. Drawn smaller there by what it is too wide
+  // (html.dock-wide, --dock-fit). The Spotify row's own dock always fits (app.css).
+  function fitDock() {
+    var root = document.documentElement, fit = 1;
+    if (NIGHT && (expanded || !(typeof CouchDesign !== "undefined" && CouchDesign.on()))) {
+      var rem = parseFloat(getComputedStyle(root).fontSize) || innerWidth / 120;
+      var wide = LOOP && expanded ? 111 : GRID_COLS * dockTileRem() + (GRID_COLS - 1) * (LOOP ? 1.5 : 1.625) + (LOOP ? 6 : 3.5);
+      fit = Math.min(1, innerWidth * 0.97 / (wide * rem));
+    }
+    root.classList.toggle("dock-wide", fit < 1);
+    if (fit < 1) root.style.setProperty("--dock-fit", fit.toFixed(4));
+    else root.style.removeProperty("--dock-fit");
+    return fit;
+  }
+  window.addEventListener("resize", fitDock);
+
   function fitDate() {
     var d = $("date"), line = d.firstChild;
     if (!NIGHT || !line || !line.getBoundingClientRect) return;
     d.style.left = ""; d.style.right = ""; d.style.top = "";
     d.classList.remove("tight", "tighter");
+    // an own scene with date_align "centre": the line's middle sits over the clock's middle
+    var g = document.documentElement.classList && document.documentElement.classList.contains("mine-dcentre") && sceneEls[scene] && sceneEls[scene].querySelector(".gclock");
+    if (g) {
+      var gr = g.getBoundingClientRect(), lw = line.getBoundingClientRect().width;
+      var at = Math.max(innerWidth / 120 * 2, gr.left + gr.width / 2 - lw / 2);
+      d.style.left = at + "px"; d.style.right = Math.max(0, innerWidth - at - lw - 2) + "px";
+    }
     var b = line.getBoundingClientRect(), rem = innerWidth / 120;
     var near = function (r) { return r && r.width > 0 && r.bottom > b.top && r.top < b.bottom; };
     var q = $("quick").classList.contains("none") ? null : $("qbtns").getBoundingClientRect();
     var p = $("people").getBoundingClientRect();
     if (!LOOP) {
       var hits = function (r) { return near(r) && b.left < r.right + rem && b.right > r.left - rem; };
+      // larger text or a wide screen (fitShort): there is no height to spare, so before the line goes down under the
+      // quick buttons or the people and takes the clock along, it keeps to the room between them (the Spotify row,
+      // where it is not over the clock), then gives up the town and the weather's word, then the weather
+      var rc = document.documentElement.classList;
+      if (rc && rc.contains("short")) {
+        var row = rc.contains("spotify-row"), full = function () { return hits(q) || (row && hits(p)); };
+        if (row) [q, p].forEach(function (r) {
+          if (!hits(r)) return;
+          if (r.left > innerWidth / 2) d.style.right = (innerWidth - r.left + rem) + "px";
+          else d.style.left = (r.right + rem) + "px";
+          b = line.getBoundingClientRect();
+        });
+        ["tight", "tighter"].forEach(function (c) { if (full()) { d.classList.add(c); b = line.getBoundingClientRect(); } });
+      }
       var drop = 0;
       if (hits(p) || hits(q)) {
         var under = Math.max(p.width > 0 ? p.bottom : 0, q && q.width > 0 ? q.bottom : 0) + rem;
@@ -3311,7 +3436,7 @@
   // and the clock tick (sun_sync) both ask again on their next turn.
   var sceneHeldSince = 0;
   function sceneMayChange() {
-    if (bedroomActive) return false;
+    if (TUNE || bedroomActive) return false;
     // Aerial backgrounds: one scene holds while the clips play, so the clock and date keep the layout
     // made for the video instead of each photo's own (the fog scene's dark date, its left-hand clock)
     if (document.documentElement.classList.contains("aerial-mode")) return false;
@@ -3345,6 +3470,8 @@
   // guards matter on TVs that do not, and for the screen-off mode, which has no pause).
   function covered() { return PAGE_PAUSED || document.hidden; }
   function active() { return !covered() && !screenOffActive; }
+  var sceneTurnT = 0;
+  function sceneTurns() { clearInterval(sceneTurnT); sceneTurnT = sceneEls.length > 1 ? setInterval(nextScene, SCENE_MS) : 0; }
   function nextScene() {
     if (designBackground()) return;
     if (sceneEls[scene] && (!sceneEls[scene].classList.contains("ready") || sceneEls[scene].dataset.nopics)) readyScene(scene);   // a design's background just went
@@ -3450,8 +3577,8 @@
   // Open-Meteo (free, no key), the same call the bridge makes. The words come from i18n.js.
   var WMO_KEY = { 0: "wx_clear", 1: "wx_mostly_clear", 2: "wx_partly", 3: "wx_cloudy", 45: "wx_fog", 48: "wx_fog",
     51: "wx_drizzle", 53: "wx_drizzle", 55: "wx_drizzle", 56: "wx_drizzle", 57: "wx_drizzle", 61: "wx_light_rain",
-    63: "wx_rain", 65: "wx_heavy_rain", 66: "wx_rain", 67: "wx_rain", 80: "wx_showers", 81: "wx_showers",
-    82: "wx_heavy_showers", 95: "wx_storms", 96: "wx_storms", 99: "wx_storms" };
+    63: "wx_rain", 65: "wx_heavy_rain", 66: "wx_rain", 67: "wx_rain", 71: "wx_snow", 73: "wx_snow", 75: "wx_snow", 77: "wx_snow",
+    80: "wx_showers", 81: "wx_showers", 82: "wx_heavy_showers", 85: "wx_snow", 86: "wx_snow", 95: "wx_storms", 96: "wx_storms", 97: "wx_storms", 99: "wx_storms" };
   // With a forecast widget on a design, the same one call grows (widgets/CATALOGUE.md "Data plumbing" 1):
   // hourly, daily and the next hours of rain, still free, keyless and one request per refresh.
   // P: the place to read (the home's town when left out). Only the home's reading goes on to the
@@ -3477,12 +3604,13 @@
     });
   }
   // Open-Meteo's free air quality and marine services for one rounded place
-  function wxNowAt(times) { var h = new Date(), iso = h.getFullYear() + "-" + ("0" + (h.getMonth() + 1)).slice(-2) + "-" + ("0" + h.getDate()).slice(-2) + "T" + ("0" + h.getHours()).slice(-2) + ":00"; return Math.max(0, (times || []).indexOf(iso)); }
+  // where "now" is in an answer's hours: by the place's own clock, which can be hours away from this TV's
+  function wxNowAt(j) { return Math.max(0, ((j.hourly || {}).time || []).indexOf(String((j.current || {}).time || "").slice(0, 13) + ":00")); }
   function wxAt(p) { return "latitude=" + p.lat + "&longitude=" + p.lon + "&timezone=" + encodeURIComponent(p.timezone || "auto"); }
   function airFor(p) {
     return fetch("https://air-quality-api.open-meteo.com/v1/air-quality?" + wxAt(p) + "&current=european_aqi,us_aqi&hourly=european_aqi,us_aqi&forecast_days=2")
       .then(function (r) { return r.json(); }).then(function (j) {
-        var H = j.hourly || {}, i = wxNowAt(H.time), keep = function (l) { return (l || []).slice(i, i + 12).filter(function (v) { return v != null; }); };
+        var H = j.hourly || {}, i = wxNowAt(j), keep = function (l) { return (l || []).slice(i, i + 12).filter(function (v) { return v != null; }); };
         // both scales: the widget's Scale setting picks one (widgets.js airIn)
         return j.current && isFinite(j.current.european_aqi) ? { aqi: j.current.european_aqi, hourly: keep(H.european_aqi),
           us: isFinite(j.current.us_aqi) ? j.current.us_aqi : NaN, usHourly: keep(H.us_aqi) } : null;
@@ -3493,7 +3621,7 @@
       fetch("https://marine-api.open-meteo.com/v1/marine?" + wxAt(p) + "&current=wave_height,wave_period,wave_direction&hourly=wave_height&forecast_days=2").then(function (r) { return r.json(); }),
       fetch("https://api.open-meteo.com/v1/forecast?" + wxAt(p) + "&current=wind_speed_10m,wind_direction_10m&forecast_days=1").then(function (r) { return r.json(); })
     ]).then(function (j) {
-      var c = j[0].current || {}, H = j[0].hourly || {}, i = wxNowAt(H.time), wc = j[1].current || {};
+      var c = j[0].current || {}, H = j[0].hourly || {}, i = wxNowAt(j[0]), wc = j[1].current || {};
       return { wave: c.wave_height == null ? NaN : c.wave_height, period: c.wave_period, dir: c.wave_direction, wind: wc.wind_speed_10m, windDir: wc.wind_direction_10m,
         hourly: (H.wave_height || []).slice(i, i + 12).filter(function (v) { return v != null; }) };
     });
@@ -3535,7 +3663,7 @@
   var localShuffle = "off", localRepeat = "off";
   var musicSleepEnd = 0, musicSleepMin = 0, musicSleepTimer = null, musicFadeTimer = null;
   var audioOutput = { type: "speaker", name: "" }, audioOutAt = 0;
-  var npTintCache = {};
+  var npTintCache = {};   // the last cover only: its key is the whole picture, about 80 KB a song
   var LOCAL_SPOTIFY = false, SPOTIFY_TV = "com.spotify.tv.android";
   function musicAccess() { try { return !!(TV && TV.musicAccess && TV.musicAccess()); } catch (e) { return false; } }
 
@@ -3564,7 +3692,7 @@
         }
         var res = bestScore > 0.15 ? [bestR, bestG, bestB]
           : (cnt > 0 ? [Math.round(sumR / cnt), Math.round(sumG / cnt), Math.round(sumB / cnt)] : null);
-        npTintCache[dataUrl] = res;
+        npTintCache = {}; npTintCache[dataUrl] = res;
         cb(res);
       } catch (e) { cb(null); }
     };
@@ -3582,6 +3710,16 @@
     } catch (e) {}
   }
 
+  // the words beside the card's small buttons: how long the sleep timer has left, and where the sound goes
+  function sleepText() {
+    var left = musicSleepEnd > Date.now() ? Math.max(1, Math.ceil((musicSleepEnd - Date.now()) / 60000)) : musicSleepMin;
+    return left > 0 ? left + "m" : "";
+  }
+  function outputText() {
+    var raw = (audioOutput.name || "").replace(/^[-\s]+/, "").trim();
+    return audioOutput.type === "bluetooth" && raw ? raw : t("audio_out_" + (audioOutput.type || "speaker"));
+  }
+
   function cancelMusicSleep() {
     clearTimeout(musicSleepTimer); musicSleepTimer = null;
     clearInterval(musicFadeTimer); musicFadeTimer = null;
@@ -3596,7 +3734,7 @@
     cancelMusicSleep();
     if (!nextMin) {
       toast(t("music_sleep_off"));
-      renderNp();
+      npSoon();
       return;
     }
     musicSleepMin = nextMin;
@@ -3604,7 +3742,7 @@
     var fadeMs = 30000;
     var fadeStartAt = Math.max(0, nextMin * 60000 - fadeMs);
     toast(t("music_sleep_set", { m: nextMin }));
-    renderNp();
+    npSoon();
     musicSleepTimer = setTimeout(function () {
       try { if (TV && TV.musicFadeStart) TV.musicFadeStart(); } catch (e) {}
       var t0 = Date.now();
@@ -3633,7 +3771,7 @@
       if (TV && TV.spotifyOpenApp && TV.spotifyOpenApp()) return;
     } catch (e) {}
     var pkg = (music.app && (music.app.package || music.app.id)) || SPOTIFY_TV;
-    if (pkg) launch(pkg);
+    if (pkg && !(TV && tvLaunch(pkg))) api("POST", "/api/launch", { app: pkg }).catch(function (e) { note(tBridge(e.key, e.vars, e.message)); });
   }
   var FOOTBALL_LEAGUES = [
     { id: "47", name: "Premier League" }, { id: "55", name: "Serie A" },
@@ -3705,7 +3843,7 @@
     if (!music) return false;
     if (music.isSpotify) {
       if (!SPOTIFY.enabled || !SPOTIFY.show_card) return false;
-      if (SPOTIFY.hide_idle && music.state !== "playing") return false;
+      if (SPOTIFY.hide_idle && music.state !== "playing" && !(TUNE && TUNE.song)) return false;
       return true;
     }
     return NP_ON && (!OFFLINE || STANDALONE || LOCAL_SPOTIFY);
@@ -3714,6 +3852,11 @@
   // reachable with the remote: in the Night look it steps aside with the cards while More apps is open,
   // and a card with no buttons (a Spotify Web API song on the bridge) is not a stop
   function npReach() { return npVisible() && !(NIGHT && expanded) && (currentNpBtns.length || npButtons().length) > 0; }
+
+  var NP_KEYS = { prev: "previous", play: "play_pause", pause: "play_pause", next: "next" };   // the card's button to the player's key
+  function cardHas(act) { return SPOTIFY.card_buttons.indexOf(act) >= 0; }   // spotify.card_buttons, with the pop-up on
+  // the full screen music screen (home.ambient_music); the pop-up (spotify.pop_up) takes its place
+  function ambientOn() { return AMBIENT_MUSIC && !musicPopOn(); }
 
   function npButtons() {
     if (music && music.isSpotify) return currentNpBtns;   // the local Spotify card's own buttons (renderNp)
@@ -3725,7 +3868,10 @@
       var playing = music.state === "playing";
       b = [["prev", t("np_prev")], [playing ? "pause" : "play", playing ? t("np_pause") : t("np_play")], ["next", t("np_next")]];
     }
-    if (AMBIENT_MUSIC) b.push(["expand", t("np_expand")]);
+    if (musicPopOn()) {
+      b = b.filter(function (x) { return x[2] || cardHas(NP_KEYS[x[0]]); });
+      b.push(["expand", t("spotify_pop_up")]);
+    } else if (AMBIENT_MUSIC) b.push(["expand", t("np_expand")]);
     return b;
   }
 
@@ -3758,7 +3904,7 @@
       var hue = Math.abs(h) % 360;
       var c1 = "hsl(" + hue + ", 75%, 45%)";
       var c2 = "hsl(" + ((hue + 45) % 360) + ", 65%, 25%)";
-      paletteCache[key] = [c1, c2];
+      paletteCache = {}; paletteCache[key] = [c1, c2];   // the last cover only, as npTintCache
       cb([c1, c2]);
     }
     if (!url) { fallback(); return; }
@@ -3790,7 +3936,7 @@
         var avgB = count ? Math.round(bSum / count) : 80;
         var col1 = "rgb(" + bestR + ", " + bestG + ", " + bestB + ")";
         var col2 = "rgb(" + avgR + ", " + avgG + ", " + avgB + ")";
-        paletteCache[key] = [col1, col2];
+        paletteCache = {}; paletteCache[key] = [col1, col2];
         cb([col1, col2]);
       } catch (e) {
         fallback();
@@ -3853,11 +3999,11 @@
 
   function renderAmbientMusic() {
     var wasActive = document.documentElement.classList.contains("ambient-active");
-    var on = npVisible() && AMBIENT_MUSIC && ambientOpen;
+    var on = npVisible() && ambientOn() && ambientOpen;
     document.documentElement.classList.toggle("ambient-active", on);
     document.documentElement.classList.toggle("ambient-minimized", !ambientOpen);
     if (CHRISTMAS && wasActive !== on) ambientSync();
-    if (!npVisible() || !AMBIENT_MUSIC) {
+    if (!npVisible() || !ambientOn()) {
       document.documentElement.classList.remove("ambient-active", "ambient-playing", "ambient-minimized");
       if (CHRISTMAS && wasActive) ambientSync();
       return;
@@ -3916,6 +4062,7 @@
         music.lastUpdateLocal = Date.now();
         renderAmbientMusic();
         renderNp();
+        spotifyWake(music.state === "playing");
       }
       if (TV && TV.spotifyControl) TV.spotifyControl(act, 0);
       else if (!OFFLINE) api("POST", "/api/spotify/control", { action: act, interval: SPOTIFY.seek_seconds }).catch(function (e) { note(e.message); });
@@ -3940,6 +4087,7 @@
       music.state = music.state === "playing" ? "paused" : "playing";
       renderAmbientMusic();
       renderNp();
+      spotifyWake(music.state === "playing");
     }
     sendMusicKey(key);
     setTimeout(refreshMusic, key === "play_pause" ? 1500 : 900);
@@ -3970,11 +4118,12 @@
 
   function startProgressTimer() {
     clearInterval(npProgressTimer);
-    if (music && music.state === "playing" && music.duration > 0) {
+    if (music && music.state === "playing" && music.duration > 0 && $("np-fill")) {
       npProgressTimer = setInterval(updateNpProgress, 500);
     }
   }
 
+  var npDrawn = "", npDrawnCover = "", npDrawnTimer = null;   // the card as last drawn, without the time played
   var npFitKey = "";
   function npFit(k) { if (LOOP && k !== npFitKey) { npFitKey = k; fitDate(); } }
 
@@ -3995,6 +4144,7 @@
       // shortly, never lift against it (it once lifted the row 800 px, off the top of the screen)
       if (gr.height < 1 || gr.top < innerHeight * 0.45) { clearTimeout(npLiftFit.t); npLiftFit.t = setTimeout(npLiftFit, 500); return; }
       var bottom = np.getBoundingClientRect().bottom + (npLift || 0);   // where the card would end unlifted
+      if (np.classList.contains("np-one")) bottom -= (np.getBoundingClientRect().height - np.offsetHeight) / 2;   // and not grown by the focus
       lift = Math.max(0, Math.ceil(bottom - (gr.top - 2.375 * rem))) || 0;
       // and never past the top of the screen's safe area
       lift = Math.min(lift, Math.max(0, Math.floor(sec.getBoundingClientRect().top + (npLift || 0) - 3.75 * rem)));
@@ -4008,15 +4158,23 @@
   // The TV's Spotify row layout (a smaller clock moved right, the row and the dock around the card) only
   // while its card is on screen. Music access alone turns LOCAL_SPOTIFY on (Lane D), so with nothing
   // playing the clock sat over the date and the row made room for a card that was not there (#361).
+  // spotify.wide_card (#510) keeps the wide card in the Keep watching row instead, as with a computer at home.
+  function splitRow() { return LOCAL_SPOTIFY && !SPOTIFY.wide_card; }
   function spotifyRow() {
     var np = $("np");
-    var root = document.documentElement, want = !!(LOCAL_SPOTIFY && np && np.classList.contains("on"));
+    var root = document.documentElement, want = !!(splitRow() && np && np.classList.contains("on"));
     if (root.classList.contains("spotify-row") === want) return;
     root.classList.toggle("spotify-row", want);
     fitDate();   // the date and the clock moved: check the top bar again
   }
 
+  // spotify.card_width "slim": 35rem, about a show card's width, for the wide card of the Night look only
+  function npSlim() { return SPOTIFY.card_width === "slim" && NIGHT && !LOOP && !splitRow() && SPOTIFY.card_style !== "mini"; }
+
   function renderNp() {
+    if (TUNE && TUNE.song && (!music || music.state === "idle")) music = tuneSong();   // the live settings menu shows the music card with no music on
+    if (TUNE && TUNE.song) window.CouchTune.fresh();
+    clearTimeout(musicPopDrawT);
     var el = $("np"), on = npVisible();
     el.classList.toggle("on", on);
     spotifyRow();
@@ -4055,7 +4213,7 @@
     if (!on) {
       clearInterval(npProgressTimer);
       el.innerHTML = "";
-      el.classList.remove("adaptive-tint", "np-mini", "np-art-square");
+      el.classList.remove("adaptive-tint", "np-mini", "np-art-square", "np-one", "focus-card", "np-slim");
       el.style.removeProperty("--np-tint");
       el.style.removeProperty("--np-glow");
       el.style.removeProperty("--np-border");
@@ -4118,6 +4276,7 @@
       document.documentElement.style.removeProperty("--np-sync-shadow");
     }
 
+    var pop = musicPopOn();   // with the pop-up the card is only the song, spotify.card_buttons and the button that opens it
     var primaryBtns = [];
     if (music.isSpotify && SPOTIFY.controls) {
       var actions = music.actions || 0;
@@ -4142,8 +4301,13 @@
       primaryBtns = npButtons().map(function (b) { return { act: b[0], label: b[1], icon: ICONS[b[0]] }; });
     }
 
+    if (pop && music.isSpotify) {
+      primaryBtns = primaryBtns.filter(function (b) { return cardHas(b.act); });
+      primaryBtns.push({ act: "expand", label: t("spotify_pop_up"), icon: ICONS.expand });
+    }
+
     var extraBtns = [];
-    if (music.isSpotify) {
+    if (music.isSpotify && !pop) {
       // first, so the narrow card in the Spotify row still has room for it
       if (AMBIENT_MUSIC) extraBtns.push({ act: "expand", label: t("np_expand"), icon: ICONS.expand, sm: true });
       if (SPOTIFY.show_shuffle_repeat !== false) {
@@ -4165,17 +4329,15 @@
         }
       }
       if (SPOTIFY.show_sleep_timer !== false) {
-        var sleepRem = musicSleepEnd > Date.now() ? Math.max(1, Math.ceil((musicSleepEnd - Date.now()) / 60000)) : musicSleepMin;
+        var sleepLeft = sleepText();
         extraBtns.push({
           act: "music_sleep", label: t("music_sleep"), icon: ICONS.moon,
-          text: sleepRem > 0 ? (sleepRem + "m") : "", active: sleepRem > 0, sm: true
+          text: sleepLeft, active: !!sleepLeft, sm: true
         });
       }
       if (SPOTIFY.show_audio_output !== false && TV && TV.audioOutputInfo) {
         var outIcon = audioOutput.type === "bluetooth" ? ICONS.bluetooth : (audioOutput.type === "hdmi" ? ICONS.hdmi : ICONS.soundscape);
-        var rawOut = (audioOutput.name || "").replace(/^[-\s]+/, "").trim();
-        var outName = (audioOutput.type === "bluetooth" && rawOut) ? rawOut : t("audio_out_" + (audioOutput.type || "speaker"));
-        extraBtns.push({ act: "audio_output", label: t("audio_output"), icon: outIcon, text: outName, sm: true });
+        extraBtns.push({ act: "audio_output", label: t("audio_output"), icon: outIcon, text: outputText(), sm: true });
       }
       if (SPOTIFY.show_jump_app !== false) {
         extraBtns.push({ act: "open_app", label: t("np_open_app"), icon: ICONS.launch, sm: true });
@@ -4186,9 +4348,15 @@
     npPrimaryCount = primaryBtns.length;
     currentNpBtns = music.isSpotify ? btns : [];
     if (npI >= btns.length) npI = Math.max(0, btns.length - 1);
+    var lit = zone === "np" || (zone === "musicpop" && musicPopFrom === "np");   // the ring stays on the card behind its pop-up
+    // one button: the whole card is the target, with a show card's ring
+    var one = NIGHT && !LOOP && pop && btns.length === 1 && btns[0].act === "expand";
+    el.classList.toggle("np-one", one);
+    el.classList.toggle("focus-card", one && lit);
+    el.classList.toggle("np-slim", npSlim());
 
     var curPos = getPlaybackPosition();
-    var hasDuration = music.duration && music.duration > 0;
+    var hasDuration = !pop && music.duration && music.duration > 0;
     var dispPos = (zone === "np" && npSub === "bar") ? npScrubPos : curPos;
     var pct = hasDuration ? Math.min(100, Math.max(0, (dispPos / music.duration) * 100)) : 0;
     var progHtml = hasDuration ? (
@@ -4233,10 +4401,10 @@
     }
 
     var primaryHtml = primaryBtns.map(function (b, i) {
-      return '<span class="nb' + (zone === "np" && npSub === "btns" && i === npI ? " focus" : "") + '" role="button" aria-label="' + esc(b.label) + '">' + b.icon + "</span>";
+      return '<span class="nb' + (lit && npSub === "btns" && i === npI ? " focus" : "") + '" role="button" aria-label="' + esc(b.label) + '">' + b.icon + "</span>";
     }).join("");
 
-    var upNextHtml = (SPOTIFY.show_up_next !== false && music.up_next_title) ? (
+    var upNextHtml = (!pop && SPOTIFY.show_up_next !== false && music.up_next_title) ? (
       '<div class="np-up-next">' + esc(t("np_up_next")) + ' <b>' + esc(music.up_next_title) + '</b>' +
       (music.up_next_artist ? (' · ' + esc(music.up_next_artist)) : '') + '</div>'
     ) : '';
@@ -4245,17 +4413,33 @@
       '<div class="np-extra">' + upNextHtml +
         (extraBtns.length ? ('<div class="np-sub-ctl">' + extraBtns.map(function (b, j) {
           var idx = primaryBtns.length + j;
-          return '<span class="nb nb-sm' + (b.active ? " active" : "") + (b.smart ? " np-smart" : "") + (zone === "np" && npSub === "btns" && idx === npI ? " focus" : "") +
+          return '<span class="nb nb-sm' + (b.active ? " active" : "") + (b.smart ? " np-smart" : "") + (lit && npSub === "btns" && idx === npI ? " focus" : "") +
             '" role="button" aria-label="' + esc(b.label) + '">' + b.icon +
             (b.text ? ('<span class="nb-label">' + esc(b.text) + '</span>') : '') + "</span>";
         }).join("") + '</div>') : '') +
       '</div>'
     ) : '';
 
-    el.innerHTML = '<div class="np-main-row">' + art + '<div class="np-t">' + appHtml +
-      titleContent + "<small>" + esc(music.artist || music.album || "") + "</small>" +
-      progHtml + "</div>" +
-      '<div class="np-ctl">' + primaryHtml + "</div></div>" + extraHtml;
+    var draw = function (pic, prog) {
+      return '<div class="np-main-row">' + pic + '<div class="np-t">' + appHtml +
+        titleContent + "<small>" + esc(music.artist || music.album || "") + "</small>" +
+        prog + "</div>" +
+        '<div class="np-ctl">' + primaryHtml + "</div></div>" + extraHtml;
+    };
+    // Most presses and reports change nothing in the card but the time played: then it stays, and only its bar is
+    // written. With the remote on the bar, or a cover that did not load, it is drawn again as ever. The cover is
+    // compared on its own: about 80 KB of text, not copied once more for every song.
+    var same = zone === "np" && npSub === "bar" ? "" : draw("", hasDuration ? music.duration : "");
+    clearTimeout(npDrawnTimer);
+    if (same && same === npDrawn && cover === npDrawnCover && el.firstChild && !el.querySelector(".gone")) {
+      updateNpProgress();
+      startProgressTimer();
+      // the dock or the card's width may still have changed: measured once the picture is out, not before it
+      npDrawnTimer = setTimeout(function () { updateTitleMarquee(); npLiftFit(); }, 100);
+      return;
+    }
+    npDrawn = same; npDrawnCover = cover;
+    el.innerHTML = draw(art, progHtml);
 
     updateTitleMarquee();
     startProgressTimer();
@@ -4263,6 +4447,9 @@
     npLiftFit();
   }
 
+  // The card is drawn again on every look at the player (5 seconds) and on every push, which started a long title
+  // over each time. The new title takes up the scroll where the old one was: a negative delay, from when the title came.
+  var npTitleKey = "", npTitleAt = 0;
   function updateTitleMarquee() {
     var wrap = $("np") ? $("np").querySelector(".np-title-wrap") : null;
     if (!wrap) return;
@@ -4283,6 +4470,11 @@
     }
     var titleWidth = titleEl.scrollWidth;
     if (titleWidth > wrapWidth + 4) {
+      if (!wrap.classList.contains("overflowing")) {
+        var key = wrap.className + "\n" + titleEl.textContent, now = Date.now();
+        if (key !== npTitleKey || now < npTitleAt) { npTitleKey = key; npTitleAt = now; }
+        wrap.style.setProperty("--marquee-delay", (npTitleAt - now) + "ms");
+      }
       wrap.classList.add("overflowing");
       var overflow = titleWidth - wrapWidth;
       wrap.style.setProperty("--marquee-overflow", overflow + "px");
@@ -4310,12 +4502,13 @@
   function handleSpotifyState(s, local) {
     if (s && local) s.art = localArt(s.art);
     if (!s || !s.available || !s.title) {
-      if (music && music.isSpotify) {
+      if (music && music.isSpotify && !music.sample) {
         music = null;
         ambientOpen = false;
         lastTrackKey = "";
         renderNp();
         renderAmbientMusic();
+        musicPopFeed();
         if (zone === "np" || zone === "ambient") { if (zone === "ambient") zone = "grid"; paintFocus(); }
       }
       return;
@@ -4344,7 +4537,7 @@
     // The music screen (home.ambient_music) opens for a new song here too, as it does for the bridge's music in
     // refreshMusic(): only from the home itself, and only for a song that is playing, so a paused song left in
     // Spotify does not take the screen when the home starts.
-    if (AMBIENT_MUSIC) {
+    if (ambientOn()) {
       var trackKey = (music.title || "") + " - " + (music.artist || "");
       if (trackKey !== lastTrackKey) {
         lastTrackKey = trackKey;
@@ -4358,8 +4551,10 @@
       }
     }
     refreshAudioOutput(false);
-    renderNp();
+    npSoon();
     renderAmbientMusic();
+    musicPopFeed();
+    musicPopAuto();
     if (had !== !!music && zone === "np" && !music) paintFocus();
   }
 
@@ -4452,16 +4647,17 @@
   function refreshMusic() {
     if (SPOTIFY.enabled) {
       refreshSpotify();
-      if (music && music.isSpotify) return;
+      if (music && music.isSpotify && !music.sample) return;
     }
     if (!NP_ON || (OFFLINE && !STANDALONE && !LOCAL_SPOTIFY) || covered()) {
-      if (music && !music.isSpotify) { music = null; ambientOpen = false; renderNp(); renderAmbientMusic(); }
+      if (music && !music.isSpotify) { music = null; ambientOpen = false; renderNp(); renderAmbientMusic(); musicPopFeed(); }
       return;
     }
     var ask;
     if (LOCAL_SPOTIFY) {
       var local = null;
       try { local = JSON.parse(TV.spotifyMusic()); } catch (e) {}
+      if (local && local.title) { local.position = local.pos; local.duration = local.dur; }   // the names the bridge's songs have (seconds)
       // nothing playing: the Open Spotify card only where config.json asked for the Spotify player; else nothing (Nothing playing)
       ask = Promise.resolve({ music: local && local.title ? local : HOME.spotify_player === true ? {
         title: t("spotify_open"), state: "idle", source: "spotify-tv", app: { name: "Spotify", package: SPOTIFY_TV }
@@ -4476,7 +4672,7 @@
       music = j.music || null;
       var src = (music && music.source) || "";
       if (src !== npSrc) { npSrc = src; npI = Math.min(1, Math.max(0, npButtons().length - 1)); }
-      if (music && music.state !== "idle" && AMBIENT_MUSIC) {
+      if (music && music.state !== "idle" && ambientOn()) {
         var trackKey = (music.title || "") + " - " + (music.artist || "");
         if (trackKey !== lastTrackKey) {
           lastTrackKey = trackKey;
@@ -4493,8 +4689,10 @@
         lastTrackKey = "";
         if (zone === "ambient") { zone = "grid"; paintFocus(); }
       }
-      renderNp();
+      if (music) npSoon(); else renderNp();
       renderAmbientMusic();
+      musicPopFeed();
+      musicPopAuto();
       if (typeof CouchDesign !== "undefined" && CouchDesign.dataChanged) CouchDesign.dataChanged("music", music ? [music.title, music.artist, music.state, music.art || null] : null);   // art comes a few seconds after the title (#402)
       if (had !== !!music && (zone === "np" || zone === "ambient") && !music) paintFocus();
     }, function () {
@@ -4504,6 +4702,7 @@
         lastTrackKey = "";
         renderNp();
         renderAmbientMusic();
+        musicPopFeed();
         if (zone === "np" || zone === "ambient") paintFocus();
       }
     });
@@ -4514,7 +4713,7 @@
     music.position = targetMs;
     music.lastUpdateLocal = Date.now();
     npSub = "btns";
-    renderNp();
+    npSoon();
     if (TV && TV.spotifyControl) {
       TV.spotifyControl("seek", targetMs);
       setTimeout(refreshSpotify, 600);
@@ -4533,86 +4732,236 @@
     if (music.isSpotify && currentNpBtns.length) {
       var btn = currentNpBtns[npI];
       if (!btn) return;
-      var act = btn.act;
-      if (act === "expand") {
-        ambientOpen = true;
-        ambientDismissed = false;
-        zone = "ambient";
-        ambI = 1;
-        paintFocus();
-        renderAmbientMusic();
-        return;
-      }
-      if (act === "music_sleep") { toggleMusicSleep(); return; }
-      if (act === "open_app") { jumpIntoMusicApp(); return; }
-      if (act === "audio_output") {
-        if (TV && TV.openAudioOutput) TV.openAudioOutput();
-        return;
-      }
-      if (TV && TV.spotifyControl) {
-        if (act === "play_pause") {
-          music.state = music.state === "playing" ? "paused" : "playing";
-          music.lastUpdateLocal = Date.now();
-          renderNp();
-          TV.spotifyControl("play_pause", 0);
-        } else if (act === "rewind") {
-          TV.spotifyControl("rewind", SPOTIFY.seek_seconds * 1000);
-        } else if (act === "fast_forward") {
-          TV.spotifyControl("fast_forward", SPOTIFY.seek_seconds * 1000);
-        } else if (act === "shuffle") {
-          var curS = music.shuffle;
-          var isSpApp = !!(music.app && music.app.package && music.app.package.indexOf("com.spotify") === 0);
-          var nextS = !curS ? null : (curS === "off" ? "normal" : (curS === "normal" && isSpApp ? "smart" : "off"));
-          TV.spotifyControl("shuffle", nextS === "off" ? 0 : (nextS === "smart" ? 2 : 1));
-          toast(nextS ? t("np_shuffle_" + nextS) : t("np_shuffle_toggled"));
-          setTimeout(refreshSpotify, 350);
-          return;
-        } else if (act === "repeat") {
-          var curR = music.repeat || "off";
-          var nextR = curR === "off" ? "all" : (curR === "all" ? "one" : "off");
-          TV.spotifyControl("repeat", nextR === "all" ? 2 : (nextR === "one" ? 1 : 0));
-          toast(t("np_repeat_" + nextR));
-          setTimeout(refreshSpotify, 350);
-          return;
-        } else {
-          TV.spotifyControl(act, 0);
-        }
-        setTimeout(refreshSpotify, act === "play_pause" ? 1200 : 600);
-        return;
-      }
-      if (!OFFLINE) {
-        if (act === "play_pause") {
-          music.state = music.state === "playing" ? "paused" : "playing";
-          music.lastUpdateLocal = Date.now();
-          renderNp();
-        }
-        api("POST", "/api/spotify/control", { action: act, interval: SPOTIFY.seek_seconds }).catch(function (e) { note(e.message); });
-        setTimeout(refreshSpotify, act === "play_pause" ? 1200 : 600);
-        return;
-      }
+      if (btn.act === "expand") npExpand();
+      else musicControl(btn.act);
+      return;
     }
     var b = npButtons()[npI];
     if (!b) return;
     if (b[2] === "spotify-open") { tvLaunch(SPOTIFY_TV); return; }
     if (b[2] === "here") { window.CouchSpotify.playHere(note); return; }
-    if (b[0] === "expand") {
-      ambientOpen = true;
-      ambientDismissed = false;
-      zone = "ambient";
-      ambI = 1;
-      paintFocus();
-      renderAmbientMusic();
+    if (b[0] === "expand") npExpand();
+    else musicControl(NP_KEYS[b[0]]);
+  }
+
+  // the expand button: the pop-up, or the full screen music screen
+  function npExpand() {
+    if (musicPopOn()) { musicPopOpen(); return; }
+    ambientOpen = true;
+    ambientDismissed = false;
+    zone = "ambient";
+    ambI = 1;
+    paintFocus();
+    renderAmbientMusic();
+  }
+
+  // After the TV restarts, Android starts only Spotify's service again: the card shows the last song, paused, but Spotify
+  // does nothing with play until its app has been open once. So when play was pressed and the same song still stands
+  // paused at the same place a few seconds later, Spotify opens (it then goes on with the song by itself). Not when the
+  // remote has left the music by then, and a pause in between calls it off. Call it before the play is sent.
+  var spotifyWakeT = null, SPOTIFY_WAKE_MS = 4000;
+  function spotifyStuckAt() {
+    try {
+      var full = music.isSpotify, st = JSON.parse((full ? TV.spotifyState() : TV.spotifyMusic()) || "{}");
+      if (st.state !== "paused" || (full ? st.package !== SPOTIFY_TV : st.source !== "spotify-tv")) return "";
+      return st.title + "|" + (full ? st.position : st.pos);
+    } catch (e) { return ""; }
+  }
+  function spotifyWake(play) {
+    if (!play) { clearTimeout(spotifyWakeT); spotifyWakeT = null; return; }
+    if (spotifyWakeT || !TV) return;   // a second press does not start the wait again
+    var at = spotifyStuckAt();
+    if (!at) return;
+    spotifyWakeT = setTimeout(function () {
+      spotifyWakeT = null;
+      if (document.hidden || screenOffActive || idleAmbientActive || ["np", "ambient", "musicpop"].indexOf(zone) < 0 || spotifyStuckAt() !== at) return;
+      musicPopClose();
+      jumpIntoMusicApp();
+    }, SPOTIFY_WAKE_MS);
+  }
+
+  // What a music button does, for the card (npPress) and the pop-up (music-pop.js). ms: only for "seek".
+  function musicControl(act, ms) {
+    if (!music) return;
+    if (act === "music_sleep") { toggleMusicSleep(); musicPopFeed(); return; }
+    // these two open something over the home: on the way up, so the key up is not left to what opens
+    if ((act === "open_app" || act === "audio_output") && okPop) { okPopLate = act; return; }
+    if (act === "open_app") { musicPopClose(); jumpIntoMusicApp(); return; }
+    if (act === "audio_output") {
+      if (TV && TV.openAudioOutput) TV.openAudioOutput();
       return;
     }
-    var key = { prev: "previous", play: "play_pause", pause: "play_pause", next: "next" }[b[0]];
-    if (key === "play_pause") {
-      music.state = music.state === "playing" ? "paused" : "playing";
-      renderNp();
-      renderAmbientMusic();
+    if (act === "seek") { if (music.isSpotify) { npCommitSeek(ms); musicPopFeed(); } return; }
+    if (act === "play_pause" && musicPopOn()) music.position = musicPopPlace();   // paused where it is, not where the last report was
+    if (!music.isSpotify) {
+      if (["previous", "play_pause", "next"].indexOf(act) < 0) return;
+      if (music.source === "spotify") { if (act === "play_pause" && STANDALONE && window.CouchSpotify) window.CouchSpotify.playHere(note); return; }
+      if (act === "play_pause") {
+        music.state = music.state === "playing" ? "paused" : "playing";
+        musicPopFeed();
+        npSoon();
+        renderAmbientMusic();
+        spotifyWake(music.state === "playing");
+      }
+      sendMusicKey(act);
+      setTimeout(refreshMusic, act === "play_pause" ? 1500 : 900);
+      return;
     }
-    sendMusicKey(key);
-    setTimeout(refreshMusic, key === "play_pause" ? 1500 : 900);
+    if (act === "play_pause" && ((TV && TV.spotifyControl) || !OFFLINE)) {
+      music.state = music.state === "playing" ? "paused" : "playing";
+      music.lastUpdateLocal = Date.now();
+      musicPopFeed();
+      npSoon();
+      spotifyWake(music.state === "playing");
+    }
+    if (TV && TV.spotifyControl) {
+      if (act === "rewind" || act === "fast_forward") {
+        TV.spotifyControl(act, SPOTIFY.seek_seconds * 1000);
+      } else if (act === "shuffle") {
+        var curS = music.shuffle;
+        var isSpApp = !!(music.app && music.app.package && music.app.package.indexOf("com.spotify") === 0);
+        var nextS = !curS ? null : (curS === "off" ? "normal" : (curS === "normal" && isSpApp ? "smart" : "off"));
+        TV.spotifyControl("shuffle", nextS === "off" ? 0 : (nextS === "smart" ? 2 : 1));
+        toast(nextS ? t("np_shuffle_" + nextS) : t("np_shuffle_toggled"));
+        setTimeout(refreshSpotify, 350);
+        return;
+      } else if (act === "repeat") {
+        var curR = music.repeat || "off";
+        var nextR = curR === "off" ? "all" : (curR === "all" ? "one" : "off");
+        TV.spotifyControl("repeat", nextR === "all" ? 2 : (nextR === "one" ? 1 : 0));
+        toast(t("np_repeat_" + nextR));
+        setTimeout(refreshSpotify, 350);
+        return;
+      } else TV.spotifyControl(act, 0);
+    } else if (!OFFLINE) {
+      api("POST", "/api/spotify/control", { action: act, interval: SPOTIFY.seek_seconds }).catch(function (e) { note(e.message); });
+    } else return;
+    setTimeout(refreshSpotify, act === "play_pause" ? 1200 : 600);
   }
+
+  // ---------------- the music pop-up (spotify.pop_up) ----------------
+  // music-pop.js draws it and moves inside it; here is when it opens and closes, and what it is told. Its zone is
+  // "musicpop". musicPopFrom: where the remote was when it opened. With spotify.pop_up off none of this runs.
+  var musicPopReady = false, musicPopShown = false, musicPopWarm = false, musicPopFrom = "np", musicPopDrawT = null, musicPopAt = 0;
+  function musicPopOn() { return SPOTIFY.pop_up === true && !!window.MusicPop; }
+  function musicPopStart() {
+    if (musicPopReady || !musicPopOn()) return;
+    musicPopReady = true;
+    window.MusicPop.init({ icons: ICONS, t: t, control: musicControl, position: musicPopPos, photo: musicPopPhoto, tint: extractArtworkTint, lighter: function () { return LIGHTER; },
+      can: musicPopCan, text: musicPopText, seek: function () { return SPOTIFY.seek_seconds; } });
+    window.MusicPop.setup(SPOTIFY.pop, SPOTIFY.title_mode || "pingpong");
+  }
+  // a setting of the pop-up or the card changed (Home settings, which draws the card itself after this)
+  function musicPopRefresh() {
+    npSub = "btns";   // the card with the pop-up has no progress bar to be on
+    if (musicPopOn()) {
+      if (musicPopReady) window.MusicPop.setup(SPOTIFY.pop, SPOTIFY.title_mode || "pingpong");
+      else musicPopStart();
+      if (ambientOpen) { ambientOpen = false; renderAmbientMusic(); }
+      musicPopFeed();
+    } else if (musicPopReady) {
+      musicPopClose();
+      musicPopReady = musicPopWarm = false;
+      window.MusicPop.off();   // nothing of it stays in the page
+    }
+    applySpotifyAlign();
+  }
+  // the song for the pop-up, or null: nothing playing, or only the Open Spotify card
+  function musicPopSong() { return music && music.state !== "idle" ? music : null; }
+  // what the card leaves out, the pop-up leaves out too; the words beside a small button (the card's own)
+  function musicPopCan(act) {
+    if (act === "audio_output") return !!(TV && TV.audioOutputInfo && TV.openAudioOutput);
+    if (act === "open_app") return !!(music && (music.isSpotify || music.app));
+    return true;
+  }
+  function musicPopText(act) {
+    if (act === "music_sleep") return sleepText();
+    return act === "audio_output" ? outputText() : "";
+  }
+  // where the song is now, in its own unit
+  function musicPopPlace() {
+    if (!music || music.isSpotify || music.sample) return getPlaybackPosition();
+    var at = (Number(music.position) || 0) + (music.state === "playing" ? (Date.now() - musicPopAt) / 1000 : 0);
+    musicPopAt = Date.now();
+    return music.duration > 0 ? Math.min(Number(music.duration), at) : at;
+  }
+  function musicPopPos() {
+    if (!music || music.isSpotify || music.sample) return getPlaybackPosition();
+    var was = musicPopAt, at = musicPopPlace();
+    musicPopAt = was;
+    return Math.round(at * 1000);
+  }
+  // the picture behind the home now: an <img>, a link, or null (a clip, a plain colour)
+  function musicPopPhoto() {
+    var root = document.documentElement, img = null;
+    if (LOOP) return null;
+    if (designBackground()) {
+      var i = document.querySelector("#cd-bg i"), m = i && /url\("?([^")]+)"?\)/.exec(getComputedStyle(i).backgroundImage);
+      return m ? m[1] : null;
+    }
+    if (root.classList.contains("aerial-mode")) img = $("aerial-poster");
+    else if (!NIGHT) img = $("bg").querySelector("img.on");
+    else if (sceneEls[scene]) img = sceneEls[scene].querySelector(".sbg");
+    return img && img.getAttribute("src") ? img : null;
+  }
+  function musicPopNewPhoto() { if (TUNE) window.CouchTune.photo(); if (musicPopReady && musicPopOn()) window.MusicPop.photoChanged(); }
+  // the remote is on the music card (or in its pop-up), or it left
+  function musicPopWarmth(on) {
+    if (on === musicPopWarm || !musicPopReady) return;
+    musicPopWarm = on;
+    window.MusicPop.warm(on);
+  }
+  // every report of the player: music-pop.js writes only what changed
+  function musicPopFeed() {
+    if (!musicPopOn()) return;
+    var m = musicPopSong();
+    if (!m && !musicPopReady) return;
+    musicPopStart();
+    if (m && !m.isSpotify && !music.musicPopSeen) { music.musicPopSeen = true; musicPopAt = Date.now(); }   // a new report
+    window.MusicPop.song(m);
+    if (!m && zone === "musicpop") musicPopClose();   // the music ended
+  }
+  function musicPopOpen() {
+    if (!musicPopOn() || !musicPopSong()) return;
+    if (!musicPopReady) musicPopFeed();
+    var btns = $("np").querySelectorAll(".np-ctl .nb"), btn = btns[btns.length - 1];   // the expand button is always the last
+    musicPopFrom = zone; zone = "musicpop"; musicPopShown = true;
+    if (musicPopFrom === "np") npI = Math.max(0, npButtons().length - 1);
+    window.MusicPop.open(btn ? btn.getBoundingClientRect() : null);
+    setTimeout(announceFocus, 0);
+  }
+  function musicPopHide() {
+    if (!musicPopShown) return;
+    musicPopShown = false;
+    window.MusicPop.close();
+  }
+  // Back to where the remote was: the expand button, or its place on the home when the pop-up opened by itself.
+  // The ring never left it, so mostly there is nothing to draw.
+  function musicPopClose() {
+    musicPopHide();
+    if (zone !== "musicpop") return;
+    zone = musicPopFrom;
+    if (!npVisible()) renderNp();   // paused in the pop-up, with the card hidden while paused
+    var ring = zone === "np" ? npReach() && $("np").querySelectorAll(".nb")[npI] : (zone === "shelf" ? shelfEls[s] : zone === "live" ? liveEls[li] : gridEls[g]);
+    if (!ring || !ring.classList.contains("focus")) paintFocus();
+  }
+  // spotify.pop.auto_open: a new playing song opens it, only from the home itself and with nothing over it
+  function musicPopAuto() {
+    if (!musicPopOn() || SPOTIFY.pop.auto_open !== true || !musicPopSong() || music.state === "buffering" || okDown || okPop) return;   // not under a held OK: the next report opens it
+    var trackKey = (music.title || "") + " - " + (music.artist || "");
+    if (trackKey === lastTrackKey) return;
+    lastTrackKey = trackKey;
+    if (music.state === "playing" && npReach() && ["grid", "shelf", "live", "np"].indexOf(zone) >= 0 && !kidsOn() && !covered() && !lift &&
+        !screenOffActive && !idleAmbientActive && !idlePhotoActive && !SAVER.active && !updSheetUp()) musicPopOpen();
+  }
+  // The card is drawn again a moment later while the pop-up is over it, so a press in there stays light
+  function npSoon() {
+    clearTimeout(musicPopDrawT);
+    if (zone === "musicpop") musicPopDrawT = setTimeout(renderNp, 400);
+    else renderNp();
+  }
+  document.addEventListener("visibilitychange", function () { if (document.hidden) { okReset(); musicPopClose(); tuneClose(); } });
+  window.addEventListener("pagehide", function () { if (TUNE) tuneSave(); });
 
   setInterval(function () {
     if (music && music.state === "playing" && ambientOpen) {
@@ -4647,6 +4996,13 @@
     // and its words go once it has faded, so the page does not keep saying it (a Frame's page read later still
     // had "This TV is a bit slow" in it, long after it was shown once)
     toastTimer = setTimeout(function () { el.classList.remove("on"); toastTimer = setTimeout(function () { el.innerHTML = ""; }, 1000); }, MSG_MS || 9000);
+  }
+  var WALLPAPER = [100, 75, 50, 35, 20], wallpaper = 100;
+  function setWallpaper(level) {
+    wallpaper = level;
+    var root = document.documentElement;
+    root.style.setProperty("--wallpaper-shade", String(1 - level / 100));
+    root.classList.toggle("dim-wallpaper", level < 100);
   }
   var BEDROOM_MODES = ["auto", "on", "off"];
   var bedroomKey, bedroomMode = "off", bedroomActive = false;
@@ -4938,6 +5294,7 @@
   // A location.replace to the very same address can be dropped by the launcher's WebView, so
   // reload when nothing in the address changes.
   function restart() {
+    if (TUNE) tuneSave();
     var to = location.href.replace(/([?&])theme=[a-z]+&?/, "$1").replace(/[?&]$/, "");
     if (to === location.href) location.reload();
     else location.replace(to);
@@ -4948,6 +5305,7 @@
   function toggleScreenOff(on) {
     var overlay = $("screen-off-overlay");
     screenOffActive = !!on;
+    if (screenOffActive) musicPopClose();
     if (screenOffActive && zone === "makeit") makeitClose();
     if (screenOffActive) {
       if (overlay) {
@@ -5006,6 +5364,7 @@
   function setIdleAmbient(on) {
     var ov = $("idle-ambient-overlay");
     idleAmbientActive = !!on;
+    if (idleAmbientActive) musicPopClose();
     if (idleAmbientActive && zone === "makeit") makeitClose();
     if (idleAmbientActive) {
       clock();
@@ -5023,6 +5382,7 @@
       }
     } else if (ov) {
       ov.classList.remove("active");
+      if (TUNE) paintFocus();   // the live settings menu is still there: so is what it was showing
     }
     sceneVideos(!idleAmbientActive);   // no clip decoding behind the ambient clock
     // nor the native aerial clip: held once the black has faded in over it (0.8 s), back at once on waking
@@ -5135,8 +5495,34 @@
     if (list.length) { openInputMenu(list); return; }
     var native = function () { try { return !!(TV && TV.openInputs && TV.openInputs()); } catch (e) { return false; } };
     if (OFFLINE) { if (!native()) note(t("no_inputs")); return; }
-    api("POST", "/api/key", { key: "input" })
-      .catch(function (e) { if (!native()) note(tBridge(e.key, e.vars, e.message)); });
+    function systemMenu() {
+      api("POST", "/api/key", { key: "input" })
+        .catch(function (e) { if (!native()) note(tBridge(e.key, e.vars, e.message)); });
+    }
+    // Older launchers cannot enumerate the ports. Android can acknowledge TV_INPUT
+    // without displaying anything, so ask the paired bridge first.
+    if (ON_TV || !TVCFG.bridge_inputs) { systemMenu(); return; }
+    var pending = [{ act: "loading", label: t("input_loading"), icon: ICONS.input }];
+    inFrom = zone === "grid" ? "grid" : "quick";
+    inItems = pending; inI = 0; zone = "inputs";
+    renderInputMenu();
+    function ready(list) {
+      if (zone !== "inputs" || inItems !== pending) return;
+      closeInputMenu();
+      if (!active()) return;
+      if (list.length) openInputMenu(list);
+      else systemMenu();
+      paintFocus();
+    }
+    api("GET", "/api/inputs", null, 8000).then(function (res) {
+      var ports = Array.isArray(res.inputs) ? res.inputs : [];
+      return ports.filter(function (x) { return x && x.id && x.name && !x.hidden; }).map(function (x) {
+        var names = (x.devices || []).map(function (d) { return d.name; }).filter(Boolean);
+        var label = String(x.label || "").replace(/&[A-Z_]+$/, "");
+        if (label && label !== x.name && names.indexOf(label) < 0) names.unshift(label);
+        return { id: x.id, label: x.name, type: "hdmi", devices: names, bridge: true };
+      });
+    }).then(ready, function () { ready([]); });
   }
   // ---------------- the Input menu (#30) ----------------
   // The TV's own inputs, read by the launcher from Android's TV input list (TVOS.tvInputs): each HDMI
@@ -5155,7 +5541,7 @@
     inItems = list.map(function (x) {
       var kind = x.type === "hdmi" ? "HDMI" : t("input");
       var sub = (x.devices || []).join(", ");
-      return { act: "input", id: x.id, icon: ICONS.input, label: x.label || kind, sub: sub };
+      return { act: "input", id: x.id, bridge: x.bridge, icon: ICONS.input, label: x.label || kind, sub: sub };
     });
     if ((TV && TV.openSettingsScreen) || ON_TV || window.MOCK_INPUTS) {
       inItems.push({ act: "bluetooth", icon: ICONS.bluetooth, label: t("bluetooth"), sub: t("bt_sub") });
@@ -5197,6 +5583,15 @@
       pop.style.top = Math.max(3.75 * rem, Math.min(innerHeight - pop.offsetHeight - 3.75 * rem, b.bottom + 1.25 * rem)) + "px";
     }
   }
+  // An input the TV app could not open itself (a Fire TV, where only Amazon's Live TV takes the
+  // passthrough link and opens its channel scan): the bridge switches to it with the TV's HDMI key.
+  // The id is the one the tile matched; the name is only a fallback for the bridge's own matching.
+  function bridgeInput(id, label, fallback) {
+    var known = id && !/^(HDMI_\d+|input_)/.test(id);
+    api("POST", "/api/input", { id: known ? id : "", name: label || id || "hdmi" }, 15000)
+      .then(function (res) { status(res && res.note ? tBridge(res.note_key, res.note_vars, res.note) : ""); })
+      .catch(function () { if (fallback) fallback(); });
+  }
   function closeInputMenu() {
     $("inputs-pop").classList.remove("on");
     hintFlash = "";
@@ -5204,11 +5599,13 @@
   }
   function doInputMenu() {
     var it = inItems[inI];
+    if (it && it.act === "loading") return;
     closeInputMenu();
     if (!it) return;
     if (it.act === "input") {
       var done = false;
-      try { done = !!(TV && TV.openInput && TV.openInput(it.id)); } catch (e) {}
+      try { done = !!(!it.bridge && TV && TV.openInput && TV.openInput(it.id)); } catch (e) {}
+      if (!done && !OFFLINE) { bridgeInput(it.id, it.label, function () { note(t("no_inputs")); }); return; }
       if (!done) note(window.MOCK_INPUTS ? t("opening", { title: it.label }) : t("no_inputs"));
       return;
     }
@@ -5294,8 +5691,11 @@
     var seq = ++sleepRead;
     return api("GET", "/api/sleep").then(function (j) {
       if (seq !== sleepRead || sleepSaving) return;
-      sleepEnds = j.ends ? Date.parse(j.ends) : null;
+      var ends = j.ends ? Date.parse(j.ends) : null;
+      if (ends === sleepEnds) return;
+      sleepEnds = ends;
       refreshBedtimeDim();
+      return true;
     }, function () {});
   }
   function refreshQuick() {
@@ -5329,12 +5729,25 @@
     return parts.join("  ·  ");
   }
 
-  var NEW_EPS_KEY = "tvhome.neweps";
+  // entries carry the latest episode's airdate (#505); the old "tvhome.neweps" ones have none, so they are looked up again
+  var NEW_EPS_KEY = "tvhome.neweps2";
   var NEW_EPS_TTL = 6 * 3600 * 1000;
   var newEpsInFlight = false;
-  function isNewerEp(latest, curS, curE) {
-    if (!latest || !curS || !curE) return false;
-    return latest.season > curS || (latest.season === curS && latest.episode > curE);
+  // the day a card was last watched on this TV's clock ("2026-12-22"): a Watch Next row's engaged, a bridge card's
+  // last_played; "" when it has neither
+  function watchedDay(it) {
+    var ms = it && it.engaged ? Number(it.engaged) : Date.parse((it && it.last_played) || "");
+    if (!ms || isNaN(ms)) return "";
+    var d = new Date(ms), two = function (n) { return (n < 10 ? "0" : "") + n; };
+    return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate());
+  }
+  // a badge only for an episode that came out after the show was last watched (#505), not the end of an older show
+  // someone is part way through. Whole days, as TVmaze gives only a date: out on the day it was watched is not new.
+  // No airdate or no watched day: no badge rather than a wrong one. Watch Next rows give season and episode as text.
+  function isNewerEp(latest, curS, curE, day) {
+    var s = Number(curS), e = Number(curE);
+    if (!latest || !s || !e || !latest.airdate || !day || !(latest.airdate > day)) return false;
+    return latest.season > s || (latest.season === s && latest.episode > e);
   }
   function checkNewEpisodes(shows, quiet) {
     if (HOME.new_episodes === false || !shows || !shows.length || newEpsInFlight || typeof fetch !== "function") return;
@@ -5349,7 +5762,7 @@
       seen[k] = true;
       var hit = cache[k];
       if (hit && now - hit.ts < NEW_EPS_TTL) {
-        if (isNewerEp(hit.ep, it.season, it.episode)) { it._newEp = hit.ep; changed = true; }
+        if (isNewerEp(hit.ep, it.season, it.episode, watchedDay(it))) { it._newEp = hit.ep; changed = true; }
       } else {
         queue.push({ key: k, title: it.title });
       }
@@ -5372,7 +5785,7 @@
               var e = eps[j];
               if (!e || !e.season || !e.number || (e.airdate && e.airdate > today)) continue;
               if (!latest || e.season > latest.season || (e.season === latest.season && e.number > latest.episode)) {
-                latest = { season: e.season, episode: e.number };
+                latest = { season: e.season, episode: e.number, airdate: e.airdate || null };
               }
             }
           }
@@ -5383,12 +5796,12 @@
     })).then(function () {
       newEpsInFlight = false;
       if (dirty) {
-        try { localStorage.setItem(NEW_EPS_KEY, JSON.stringify(cache)); } catch (e) {}
+        try { localStorage.setItem(NEW_EPS_KEY, JSON.stringify(cache)); localStorage.removeItem("tvhome.neweps"); } catch (e) {}
         var anyNew = false;
         for (var i = 0; i < shows.length; i++) {
           var it = shows[i], k = it && it.title ? it.title.toLowerCase().trim() : "";
           var hit = k && cache[k];
-          if (hit && isNewerEp(hit.ep, it.season, it.episode)) { it._newEp = hit.ep; anyNew = true; }
+          if (hit && isNewerEp(hit.ep, it.season, it.episode, watchedDay(it))) { it._newEp = hit.ep; anyNew = true; }
         }
         if (anyNew) renderShelf();
       }
@@ -5419,7 +5832,7 @@
 
   function renderPeople() {
     var el = $("people"), n = peopleCount();
-    el.classList.toggle("none", n < 2);
+    el.classList.toggle("none", n < 2 || guestModeOn());
     el.classList.toggle("head", n >= 3);
     if (n >= 3) {
       var cur = PEOPLE[whoIndex()];
@@ -5631,12 +6044,13 @@
   // YouTube tile, which showsBy never holds) or someone's shows. renderShelf and renderNp hide the row on
   // this, so a person whose only history is YouTube videos still sees their "Recently on YouTube".
   function rowHasCards() {
+    if (guestModeOn()) return false;
     return KW_ON && (data.shows.length > 0 || PEOPLE.some(function (p) { return (data.showsBy[p.id] || []).length > 0; }));
   }
 
   // home.keep_watching_style "poster" (#192): the Night row uses the Classic tiles. Not in the Loop look
   // (its own thumbnails), the TV's own Spotify row (its own tiles) or a couch-tv Studio design (its own shapes).
-  function postersFit() { return NIGHT && !LOOP && !LOCAL_SPOTIFY && !(typeof CouchDesign !== "undefined" && CouchDesign.on()); }
+  function postersFit() { return NIGHT && !LOOP && !splitRow() && !(typeof CouchDesign !== "undefined" && CouchDesign.on()); }
   function nightPosters() { return postersFit() && KW_POSTER; }
 
   // Back from an app the outline stays on what was opened (tv.fromApp): a card that moved in its row (Keep watching
@@ -5653,6 +6067,15 @@
     var track = $("shelf");
     if (document.documentElement.classList.contains("aerial-mode")) frostNudge(true);   // new cards: the frost finds them again
     document.documentElement.classList.toggle("kw-poster", nightPosters());
+    if (guestModeOn()) {
+      data.shows = [];
+      if (typeof CouchDesign !== "undefined" && CouchDesign.dataChanged) CouchDesign.dataChanged("shows", [who, []]);
+      $("shelf-section").classList.add("empty");
+      if (track) track.innerHTML = "";
+      shelfEls = [];
+      shelfShown = "";
+      return;
+    }
     data.shows = KW_ON ? visibleShows() : [];   // the whole row, or one app's cards while the remote follows it
     checkNewEpisodes(data.shows, true);   // badge from the cache now; a fresh look-up re-draws once
     if (typeof CouchDesign !== "undefined" && CouchDesign.dataChanged) CouchDesign.dataChanged("shows", [who, data.shows.map(function (x) { return x.title + (x.progress || ""); })]);
@@ -6059,14 +6482,23 @@
   function tileFace(it) { return '<div class="face tool input-ic ic-' + esc(it.tileIcon) + '">' + ICONS[it.tileIcon] + "</div>"; }
   function isNew(pkg) { return newApps.indexOf(pkg) >= 0; }
   // The TV's apps less the ones hidden in Home settings (they come back from the Apps list there).
-  function shownApps() { return data.apps.filter(function (a) { return HIDDEN_TV.indexOf(a.package) < 0; }); }
+  // In Guest Mode with an explicit app list, show only those apps in that order.
+  function shownApps() {
+    var list = data.apps.filter(function (a) { return HIDDEN_TV.indexOf(a.package) < 0; });
+    if (guestModeOn() && GUEST_MODE.apps && GUEST_MODE.apps.length) {
+      var allow = GUEST_MODE.apps;
+      list = list.filter(function (a) { return allow.indexOf(a.package) !== -1; })
+        .sort(function (a, b) { return allow.indexOf(a.package) - allow.indexOf(b.package); });
+    }
+    return list;
+  }
   // The gear tile: always there, whatever the TV calls its own settings app. OK opens a small menu,
   // Home settings (this page's own) or TV settings (Android's).
   function gearItem() { return { kind: "gear", name: t("settings"), package: SETTINGS_PKG }; }
   function moreItem() { return { kind: "more", name: t("more_apps") }; }
   // Smart home (optional, smarthome.js): its tile sits just before the gear tile, only when
-  // config.json has a home_assistant section with rooms or scenes. Otherwise nothing changes.
-  function smartOn() { return !!(window.smartHome && window.smartHome.available()); }
+  // config.json has a home_assistant section with rooms or scenes. Hidden in Guest Mode.
+  function smartOn() { return !guestModeOn() && !!(window.smartHome && window.smartHome.available()); }
   function smartItem() { return { kind: "smart", name: t("smart_home"), package: "smart:home" }; }
   // LG's own Developer Mode app, in More apps: it opens the app itself, so the Extend button and
   // the remaining days are there to use by hand (the quick button does the Extend for you).
@@ -6157,7 +6589,9 @@
   // Night: a dock of the first ten apps (home.dock_size), then Settings, then More apps (which shows
   // everything). The order and the More apps line come from Arrange apps on the
   // phone, or from moving apps with the TV remote (hold OK), once one is saved.
-  function arrangeItems() {
+  // onScreen: with a Couch TV Studio design that sets the dock's apps, the line and the order are those
+  // of its dock (design.js dock), so moving an app starts from what the person sees.
+  function arrangeItems(onScreen) {
     var rest = shownApps().filter(function (a) { return a.package !== SETTINGS_PKG; });
     var screens = data.screens.map(function (sc) {
       return { kind: "screen", id: sc.id, name: sc.name, ready: sc.ready, note: sc.note, noteKey: sc.note_key, noteVars: sc.note_vars, package: "screen:" + sc.id };
@@ -6179,14 +6613,19 @@
       var above = o.packages.slice(0, o.line).filter(function (p) { return known.some(function (it) { return it.package === p; }); }).length;
       line = Math.min(DOCK_APPS, above);
     }
-    return { items: items, line: line };
+    if (onScreen && !(o && o.design) && typeof CouchDesign !== "undefined" && CouchDesign.on() && CouchDesign.ownApps()) {
+      var dock = CouchDesign.dock(items, items.slice(0, line), DOCK_APPS).filter(function (it) { return !CouchDesign.pulledOut(it); });
+      items = dock.concat(items.filter(function (it) { return dock.indexOf(it) < 0; }));
+      return { items: items, line: dock.length, max: CouchDesign.dockMax(DOCK_APPS), design: true };
+    }
+    return { items: items, line: line, max: (o && o.max) || DOCK_APPS };
   }
 
   function dockList() {
     var arr = arrangeItems();
     var list = expanded ? arr.items.slice() : arr.items.slice(0, arr.line);
     // a design's own dock: its apps in its order, without the ones it hides (design.js)
-    if (!expanded && typeof CouchDesign !== "undefined" && CouchDesign.on()) list = CouchDesign.dock(arr.items, list, DOCK_APPS);
+    if (!expanded && typeof CouchDesign !== "undefined" && CouchDesign.on()) list = CouchDesign.dock(arr.items, list, DOCK_APPS, data.order && data.order.design ? data.order.packages.slice(0, data.order.line) : null);
     var inTile = inputsTileItem();
     if (inTile) {
       if (!expanded && list.length >= DOCK_APPS) list = list.slice(0, DOCK_APPS - 1);   // it takes one place, like a pinned input
@@ -6216,15 +6655,21 @@
 
   // ---------------- moving apps with the TV remote ----------------
   // The arrangement as it is on screen, written down as a saved order, so it can be changed.
-  function materialise() {
-    var arr = arrangeItems();
+  // With a design on it is the design's dock (design: true), and the standard home's order waits in "was".
+  function materialise(standard) {
+    var arr = arrangeItems(!standard), was = data.order;
     data.order = { saved: true, line: arr.line, packages: arr.items.map(function (it) { return it.package; }) };
+    if (arr.design) { data.order.design = true; data.order.max = arr.max; data.order.was = was; }
+    else if (was && was.design) { data.order.design = true; data.order.max = was.max; data.order.was = was.was; }
     return arr;
   }
   // Saved through the bridge (the phone's Arrange apps reads the same order), or on this TV with no
   // bridge. A TV-only order is marked pending and handed to the bridge the next time it answers.
   function persistOrder() {
     var o = data.order;
+    // a design's dock is kept with the design's other app changes, on this TV only: the standard home,
+    // and the phone's Arrange apps, keep their own order
+    if (o.design) { CouchDesign.setDock(o.packages.slice(0, o.line)); data.order = o.was; return; }
     var local = { line: o.line, packages: o.packages, pending: true };
     keep("tvhome.order.tv", local);
     save();
@@ -6239,7 +6684,7 @@
   var hintTimer = null, hintFlash = "";
   function renderHint() {
     var text = hintFlash ||
-      (lift ? t("app_lift_hint") : NIGHT && expanded && zone === "grid" ? t("app_add_hint") : "");
+      (lift ? t("app_lift_hint") : NIGHT && expanded && zone === "grid" && !(typeof CouchDesign !== "undefined" && CouchDesign.on() && !CouchDesign.ownDock()) ? t("app_add_hint") : "");
     $("hint").textContent = text;
     $("hint").classList.toggle("on", !!text);
     document.documentElement.classList.toggle("hinting", !!text);
@@ -6276,12 +6721,15 @@
     amApp = a; amI = 0;
     amItems = [{ act: "move", label: t("ctx_move") }, { act: "hide", label: t("ctx_hide") },
       { act: "rename", label: t("ctx_rename") }, { act: "icon", label: t("ctx_icon") }];
+    // no Move in More apps with a design that hides the dock, or has its widgets in its place: there is nowhere to add the app
+    if (typeof CouchDesign !== "undefined" && CouchDesign.on() && expanded && !CouchDesign.ownDock()) amItems.shift();
     // Restart and Quit sit above Uninstall. They need the computer's bridge: it force stops the app over ADB.
     // The TV's own call for it only asks Android, which ignores it for most apps (tried on an Android 11
     // projector), so with no bridge the items are left out rather than offered and doing nothing.
     if (bridgeCanStop(a)) amItems.push({ act: "restart", label: t("ctx_restart") }, { act: "quit", label: t("ctx_quit") });
     if (TV && TV.uninstall) amItems.push({ act: "uninstall", label: t("ctx_uninstall") });
     if (TV && TV.appInfo) amItems.push({ act: "info", label: t("ctx_info") });
+    if (tuneCan()) amItems.push({ act: "tune", label: t("tune_title") });
     zone = "appmenu";
     renderAppMenu();
   }
@@ -6335,6 +6783,7 @@
     closeAppMenu();
     if (!it || !a) { paintFocus(); return; }
     if (it.act === "move") { startMove(); return; }
+    if (it.act === "tune") { tuneOpen("dock"); return; }
     if (it.act === "hide") {
       materialise();
       var o = data.order, i = o.packages.indexOf(a.package);
@@ -6392,6 +6841,7 @@
       { act: "dismiss", label: t("ctx_remove_shelf") || "Remove from Keep watching" },
       { act: "cancel", label: t("cancel") || "Cancel" }
     ];
+    if (tuneCan()) smItems.splice(1, 0, { act: "tune", label: t("tune_title") });
     zone = "shelfmenu";
     renderShelfMenu();
     return true;
@@ -6420,6 +6870,7 @@
     var it = smItems[smI], show = smShow;
     closeShelfMenu();
     if (!it || !show || it.act === "cancel") { paintFocus(); return; }
+    if (it.act === "tune") { tuneOpen("kw"); return; }
     if (it.act === "dismiss") {
       dismissShow(show);
     }
@@ -6475,7 +6926,9 @@
   function startMove() {
     var a = gridItems[g];
     if (!a) return false;
-    var arr = arrangeItems();
+    // an app the design put out on the screen has its place there: it is not in the dock to be moved
+    if (typeof CouchDesign !== "undefined" && CouchDesign.on() && CouchDesign.pulledOut(a)) { paintFocus(); flash(t("stays_put", { name: a.name })); return true; }
+    var arr = arrangeItems(true);
     var idx = arr.items.map(function (it) { return it.package; }).indexOf(a.package);
     if (idx < 0) return false;
     if (!expanded) {
@@ -6500,7 +6953,7 @@
     // More apps: add it to the end of the dock; a full dock sends its last app behind More apps
     var o = materialise() && data.order, msg = t("now_home", { name: a.name });
     o.packages.splice(idx, 1);
-    if (o.line < DOCK_APPS) { o.packages.splice(o.line, 0, a.package); o.line += 1; }
+    if (o.line < (o.max || DOCK_APPS)) { o.packages.splice(o.line, 0, a.package); o.line += 1; }
     else {
       o.packages.splice(o.line - 1, 0, a.package);
       msg += " " + t("moved_more", { name: nameOf(o.packages[o.line]) });
@@ -6508,7 +6961,7 @@
     persistOrder();
     expanded = false;
     renderGrid();
-    g = o.packages.indexOf(a.package);
+    g = Math.max(0, gridItems.map(function (it) { return it.package; }).indexOf(a.package));
     paintFocus();
     homeFlash(msg);
     return true;
@@ -6555,7 +7008,7 @@
     newApps = newApps.concat(fresh.filter(function (p) { return newApps.indexOf(p) < 0; }));
     keep("tvhome.apps.new", newApps);
     if (!NIGHT) return;
-    materialise();
+    materialise(true);   // the standard home's own order, never a design's dock
     var o = data.order;
     fresh.forEach(function (p) {
       var app = data.apps.filter(function (a) { return a.package === p; })[0];
@@ -6786,12 +7239,13 @@
       // a design's dock can be a column, a grid or a wrapped row: the remote follows its shape (design.js)
       if (!expanded && typeof CouchDesign !== "undefined" && CouchDesign.on()) GRID_COLS = CouchDesign.cols(GRID_COLS, gridItems.length);
       $("grid").style.gridTemplateColumns = "repeat(" + GRID_COLS + ", " + dockTileRem() + "rem)";
+      var dockFit = fitDock();
       if (NIGHT) {
         var gEl = $("grid"), sEl = $("shelf-section");
         if (gEl && sEl) {
           if ((SPOTIFY.card_style || "compact") !== "mini" && (SPOTIFY.align || "classic") === "center") {
             var gw = gEl.offsetWidth;
-            if (gw > 0) sEl.style.width = gw + "px";
+            if (gw > 0) sEl.style.width = gw * dockFit + "px";
           } else {
             sEl.style.width = "";
           }
@@ -6834,17 +7288,21 @@
   // Expose Keep watching and dock tiles as listbox options for screen readers (#290).
   function markTile(el, focused) {
     if (!el) return;
-    el.setAttribute("role", "option");
-    el.setAttribute("aria-selected", focused ? "true" : "false");
+    // only what changes is written: every arrow press goes over every tile, and a slow TV pays for each write
+    var sel = focused ? "true" : "false";
+    if (el.getAttribute("role") !== "option") el.setAttribute("role", "option");
+    if (el.getAttribute("aria-selected") !== sel) el.setAttribute("aria-selected", sel);
     if (!el.getAttribute("aria-label")) {
       var lbl = (el.textContent || "").replace(/\s+/g, " ").trim();
       if (lbl) el.setAttribute("aria-label", lbl);
     }
   }
   function clearFocus() {
+    if (TUNE && zone !== "tune" && !TUNE.painting) tuneEnd();   // something else took the remote: the menu goes
+    if (musicPopShown && zone !== "musicpop" && !(TUNE && TUNE.pop)) musicPopHide();   // something else took the remote: never left open behind it
     shelfEls.concat(gridEls, liveEls).forEach(function (el) {
       if (!el) return;
-      el.classList.remove("focus");
+      if (el.classList.contains("focus")) el.classList.remove("focus");
       markTile(el, false);
     });
     quickEls.forEach(function (el) { if (el) el.classList.remove("focus"); });
@@ -6901,9 +7359,10 @@
     // measured from the icons, not the tray: the tray's own padding may still be on its way
     var first = row[0], last = row[row.length - 1];
     var pad = 1.75 * (parseFloat(getComputedStyle(root).fontSize) || 16);
-    var W = last.offsetLeft + last.offsetWidth - first.offsetLeft + 2 * pad;
-    var f = Math.min(1, window.innerWidth * 0.97 / (W + before + after));
-    var mid = (first.offsetLeft + last.offsetLeft + last.offsetWidth) / 2;
+    var lo = Math.min(first.offsetLeft, last.offsetLeft), hi = Math.max(first.offsetLeft + first.offsetWidth, last.offsetLeft + last.offsetWidth);   // right to left, the first is the one on the right
+    var W = hi - lo + 2 * pad;
+    var f = Math.min(1, window.innerWidth * 0.97 / (W + before + after) / (root.classList.contains("dock-wide") ? fitDock() : 1));
+    var mid = (lo + hi) / 2;
     row.forEach(function (el, i) {
       var x = 0;
       if (i !== fi) {
@@ -6935,7 +7394,7 @@
   function announceFocus() {
     var box = $("a11y-announce");
     if (!box) return;
-    var el = document.querySelector(".focus");
+    var el = document.querySelector(zone === "musicpop" ? "#music-pop .focus" : zone === "tune" ? "#tune .focus" : ".focus");
     var label = el ? (el.getAttribute("aria-label") || el.textContent || "").replace(/\s+/g, " ").trim() : "";
     if (label && label !== lastAnnounced) {
       lastAnnounced = label;
@@ -6960,6 +7419,7 @@
   }
 
   function paintFocus() {
+    if (zone === "tune") { tunePaint(); return; }
     // the frost follows a move only where panels move: the cards (they grow, the rows slide) and the people
     // and buttons. Along the dock nothing frosted moves (the icons grow inside the still dock), and
     // measuring every panel on every dock press kept the loop running the whole time.
@@ -6969,6 +7429,9 @@
     if (DOCK_MAC) setTimeout(magnify, 0);   // after this paint has put the focus class where it belongs
     saveFocusSoon();
     followSync();   // the row follows the app tile the remote is on (home.shelf_follows_app)
+    if (musicPopReady) musicPopWarmth(musicPopOn() && (zone === "np" || zone === "musicpop"));
+    if (zone === "musicpop") return;   // the ring stays where it was (renderNp), and the pop-up has its own
+    if (musicPopShown && !(TUNE && TUNE.pop)) musicPopHide();
     if (zone === "welcome") { renderWelcome(); return; }
     if (zone === "makeit") return;
     if (zone === "settings") { renderSettings(); return; }
@@ -6992,7 +7455,6 @@
     if (zone === "pmenu") { renderPop(); $("people").classList.add("focus"); return; }
     if (zone === "np") {
       if (!npReach()) { zone = shelfReach() ? "shelf" : "grid"; paintFocus(); return; }
-      renderNp();
       hero(null);
       $("place").style.visibility = "";
       showPhoto();
@@ -7067,6 +7529,7 @@
     touched = true;
     if (document.documentElement.dir === "rtl") dx = -dx;
     if (zone === "settings") { setMove(dx, dy); return; }
+    if (zone === "tune") { window.CouchTune.move(dx, dy, !!arrowPress && arrowPress.last > arrowPress.at); return; }
     if (zone === "smart") { window.smartHome.move(dx, dy); return; }
     if (zone === "remind") { window.Reminders.move(dx, dy); return; }
     if (zone === "gear") { if (dy) { gi = Math.max(0, Math.min(gearItems().length - 1, gi + dy)); renderGear(); } return; }
@@ -7075,6 +7538,7 @@
     if (zone === "updask") { if (dy) { ai = Math.max(0, Math.min(1, ai + dy)); renderAsk(); } return; }
     if (zone === "inputs") { if (dy) { inI = Math.max(0, Math.min(inItems.length - 1, inI + dy)); renderInputMenu(); } return; }
     if (lift) { moveLift(dx, dy); return; }
+    if (zone === "musicpop") { window.MusicPop.move(dx, dy); setTimeout(announceFocus, 0); return; }
     if (zone === "ambient") {
       if (dx < 0) ambI = Math.max(0, ambI - 1);
       else if (dx > 0) ambI = Math.min(3, ambI + 1);
@@ -7091,6 +7555,7 @@
     }
     // Night with More apps open: the cards step aside, so up and down skip them
     var cards = (NIGHT && expanded) || designHides("keep_watching") ? [] : shelfEls;
+    var spot = dy && FOCUS_RETURN !== "nearest" ? cardSpot() : "";   // the card or button an Up or Down starts from
     if (zone === "football") {
       if (dx < 0 && npReach()) { zone = "np"; npI = Math.max(0, npButtons().length - 1); }
       else if (dx > 0 && cards.length) { zone = "shelf"; s = 0; }
@@ -7138,6 +7603,7 @@
           } else {
             npI = hasExtra ? pCount : 0;
           }
+          if (spot) leftCard(spot);
           paintFocus();
           return;
         }
@@ -7154,6 +7620,7 @@
             g = nearestInRow(0, npBox.left + npBox.width / 2);
             zone = "grid";
           }
+          if (spot) leftCard(spot);
           paintFocus();
           return;
         }
@@ -7200,7 +7667,7 @@
             npScrubPos = getPlaybackPosition();
           } else if (gridEls.length) {
             var btns = $("np") ? $("np").querySelectorAll(".nb") : [];
-            var bEl = btns[npI];
+            var bEl = $("np").classList.contains("np-one") ? $("np") : btns[npI];
             var midX = bEl ? (bEl.getBoundingClientRect().left + bEl.getBoundingClientRect().width / 2) : ($("np").getBoundingClientRect().left + $("np").getBoundingClientRect().width / 2);
             g = nearestInRow(0, midX);
             zone = "grid";
@@ -7215,6 +7682,7 @@
           else { zone = "grid"; g = Math.min(g, gridEls.length - 1); }
         }
       }
+      if (spot) leftCard(spot);
       paintFocus();
       return;
     }
@@ -7248,26 +7716,29 @@
       else if (dy < 0) { if (peopleOn()) toPeople(); else if (hasQuick()) { zone = "quick"; qi = 0; } }
       else if (dy > 0) {
         var lx = cardMidX(liveEls[li]);
-        if (NIGHT && npReach() && !LOCAL_SPOTIFY && $("np") && lx < $("np").getBoundingClientRect().right) zone = "np";
+        if (NIGHT && npReach() && !splitRow() && $("np") && lx < $("np").getBoundingClientRect().right) zone = "np";
         else if (cards.length) { zone = "shelf"; s = nearestEl(cards, lx); }
         else if (gridEls.length) { zone = "grid"; g = nearestInRow(0, lx); }
       }
     } else if (zone === "shelf") {
       if (dx < 0 && s === 0 && footballEnabled && NIGHT && !LOOP) zone = "football";
-      else if (dx < 0 && s === 0 && NIGHT && !LOOP && npReach() && !LOCAL_SPOTIFY) {   // the TV's Spotify row: Now playing is above, not beside
+      else if (dx < 0 && s === 0 && NIGHT && !LOOP && npReach()) {
         zone = "np";
-        npI = Math.max(0, (currentNpBtns.length || npButtons().length) - 1);
+        npSub = "btns";
+        // the TV's Spotify row: the card is beside the first show too. Land on the last playback button, so Right goes straight back
+        npI = Math.max(0, (splitRow() ? npPrimaryCount : (currentNpBtns.length || npButtons().length)) - 1);
       }
       else if (dx < 0 && s === 0 && !expanded && GRID_COLS === 1 && gridEls.length > 1) { zone = "grid"; g = 0; }
       else if (dx) s = Math.max(0, Math.min(shelfEls.length - 1, s + dx));
       // Loop: Now playing sits straight above the row, under the people
-      else if (dy < 0 && liveReach() && !((LOOP || LOCAL_SPOTIFY) && npReach())) { zone = "live"; li = nearestEl(liveEls, cardMidX(shelfEls[s])); }
-      else if (dy < 0) { if ((LOOP || LOCAL_SPOTIFY) && npReach()) zone = "np"; else if (peopleOn()) toPeople(); else if (!NIGHT && npReach()) zone = "np"; else if (hasQuick()) { zone = "quick"; qi = 0; } }
+      else if (dy < 0 && liveReach() && !((LOOP || splitRow()) && npReach())) { zone = "live"; li = nearestEl(liveEls, cardMidX(shelfEls[s])); }
+      else if (dy < 0) { if ((LOOP || splitRow()) && npReach()) zone = "np"; else if (peopleOn()) toPeople(); else if (!NIGHT && npReach()) zone = "np"; else if (hasQuick()) { zone = "quick"; qi = 0; } }
       else if (dy > 0 && gridEls.length) {
         // land on the app under the show
         var b = shelfEls[s].getBoundingClientRect();
         g = nearestInRow(0, b.left + b.width / 2);
         zone = "grid";
+        if (spot) leftCard(spot);
       }
     } else {
       var row = Math.floor(g / GRID_COLS), lastRow = Math.floor((gridEls.length - 1) / GRID_COLS);
@@ -7292,10 +7763,12 @@
         if (at < 0) gridItems.forEach(function (x, i) { if (at < 0 && x.kind === "more") at = i; });
         zone = "grid"; g = Math.max(0, at);
       } else if (dy < 0 && row === 0) {
+        var leftTile = gridKey(gridItems[g]);
         // the Night look with shows in the row: Up from a tile under the Now playing card goes to its nearest
         // button, else to the nearest card. Not in the Loop look (a line at the top left), with the football
         // scores beside it, or the TV's Spotify row; with no shows, Up opens the full screen view as before.
-        if (NIGHT && !LOOP && !footballEnabled && !LOCAL_SPOTIFY && cards.length && npReach()) {
+        if (backToCard(cards)) { /* home.focus_return */ }
+        else if (NIGHT && !LOOP && !footballEnabled && !splitRow() && cards.length && npReach()) {
           var nb = $("np") ? $("np").getBoundingClientRect() : null;
           var curTile = gridEls[g] ? gridEls[g].getBoundingClientRect() : null;
           var midTile = curTile ? (curTile.left + curTile.width / 2) : 0;
@@ -7324,7 +7797,7 @@
         else if (cards.length) zone = "shelf";
         else if (liveReach()) { zone = "live"; li = nearestEl(liveEls, cardMidX(gridEls[g])); }
         else if (npReach()) {
-          if (AMBIENT_MUSIC && music) {
+          if (ambientOn() && music) {
             ambientOpen = true;
             ambientDismissed = false;
             zone = "ambient";
@@ -7337,6 +7810,7 @@
         }
         else if (peopleOn()) toPeople();
         else if (hasQuick()) zone = "quick";
+        if (FOCUS_RETURN !== "nearest" && (zone === "np" || zone === "shelf")) dockLink = { tile: leftTile, card: cardSpot(), up: true };
       } else if (dy < 0) {
         g -= GRID_COLS;
       } else if (row < lastRow) {
@@ -7347,6 +7821,55 @@
       // is the tile at the end of the dock.
     }
     paintFocus();
+  }
+
+  // Up and Down between the dock and the cards above it (home.focus_return). "nearest": the closest one, as always.
+  // "smart": back the way you came while the remote is still where it arrived, else the closest. "row": always the
+  // last place in that row. dockLink is the last crossing, kept by name and not by number: a dock or a row that is
+  // drawn again in another order never sends the remote to the wrong one, and one that is gone means the closest.
+  var FOCUS_RETURN = "nearest", dockLink = null;
+  function spotAt(z, i) {
+    if (z === "np") { var b = npButtons()[i], a = b ? b.act || b[0] : ""; return a ? "np:" + (a === "pause" ? "play" : a) : ""; }
+    var c = cardAt(i), it = data.shows[i];
+    return c ? "card:" + c.title : it ? "show:" + (it.id || pkgOf(it) + "|" + it.title) : "";
+  }
+  function cardSpot() { return zone === "np" ? spotAt("np", npI) : zone === "shelf" ? spotAt("shelf", s) : ""; }   // "" anywhere else
+  function tileAt(key) {
+    for (var i = 0; key && i < gridItems.length; i++) if (gridKey(gridItems[i]) === key) return i;
+    return -1;
+  }
+  // Up from the dock: true when the remote went back to the card or button it left
+  function backToCard(cards) {
+    var l = FOCUS_RETURN !== "nearest" && dockLink;
+    if (!l || !l.card || (FOCUS_RETURN === "smart" && l.tile !== gridKey(gridItems[g]))) return false;
+    var z = l.card.indexOf("np:") === 0 ? "np" : "shelf";
+    // in the Loop and Classic looks Now playing is above the cards, never straight above the dock
+    if (z === "np" && (!npReach() || (cards.length && (LOOP || !NIGHT)))) return false;
+    for (var i = 0, n = z === "np" ? npButtons().length : cards.length; i < n; i++) {
+      if (spotAt(z, i) !== l.card) continue;
+      zone = z;
+      if (z === "np") { npSub = "btns"; npI = i; } else s = i;
+      return true;
+    }
+    return false;
+  }
+  // after Up or Down from a card or button (was): down in the dock it picks the tile, before it is painted
+  function leftCard(was) {
+    var still = !!dockLink && dockLink.card === was;
+    // up or down inside the Now playing card (its second row, its bar) is still the way you came
+    if (zone === "np" && still) dockLink.card = cardSpot();
+    if (zone !== "grid") return;
+    var at = dockLink && (still || FOCUS_RETURN === "row") ? tileAt(dockLink.tile) : -1;
+    if (at >= 0) g = at;
+    dockLink = { tile: gridKey(gridItems[g]), card: was, up: false };
+  }
+  // Back on a card you went up to from the dock: the tile you left
+  function backToDock() {
+    var at = dockLink && dockLink.up && FOCUS_RETURN !== "nearest" && (zone === "np" || zone === "shelf") ? tileAt(dockLink.tile) : -1;
+    if (at < 0) return false;
+    dockLink = { tile: dockLink.tile, card: cardSpot(), up: false };
+    zone = "grid"; g = at;
+    return true;
   }
 
   // ---------------- going round at the ends ----------------
@@ -7368,7 +7891,7 @@
   function wrapRound(dx, dy) {
     if (document.documentElement.dir === "rtl") dx = -dx;
     if (lift || plift || SET.lift) return;   // carrying something: the ends stay the ends
-    if (zone === "smart" || zone === "ambient") return;   // they keep their own focus
+    if (zone === "smart" || zone === "ambient" || zone === "musicpop" || zone === "tune") return;   // they keep their own focus
     var d = dy || dx;
     if (zone === "settings") {
       if (!dy) return;   // left and right change a value or the column
@@ -7415,7 +7938,7 @@
   // Start on the chosen place (home.start_focus): people (default, as before), keep_watching or apps (#211).
   function startFocus() {
     s = 0; g = 0;
-    if (ambientOpen && AMBIENT_MUSIC && npVisible()) {
+    if (ambientOpen && ambientOn() && npVisible()) {
       zone = "ambient";   // the music screen is up: the remote stays on it
     } else if (START_FOCUS === "apps") {
       zone = "grid";
@@ -7491,6 +8014,7 @@
       return;
     }
     if (kidsOn()) { window.KidsMode.home(); return; }
+    if (zone === "musicpop") { musicPopClose(); return; }
     if (zone === "ambient") {
       ambientDismissed = true;
       ambientOpen = false;
@@ -7500,6 +8024,7 @@
       return;
     }
     if (zone === "settings") { setBack(); return; }
+    if (zone === "tune") { if (!window.CouchTune.back()) tuneClose(); return; }
     if (zone === "smart") { if (window.smartHome.back && window.smartHome.back()) return; closeSmart(); paintFocus(); return; }
     if (zone === "remind") { window.Reminders.back(); return; }
     if (zone === "gear") { closeGear(); paintFocus(); return; }
@@ -7521,7 +8046,7 @@
       }
     }
     dockBack = null;
-    startFocus();
+    if (!backToDock()) startFocus();
     paintFocus();
   }
 
@@ -7531,6 +8056,7 @@
   function hold() {
     touched = true;
     if (zone === "settings") return setHold();
+    if (zone === "tune") { window.CouchTune.hold(); return true; }
     if (zone === "gear" || zone === "smart" || zone === "remind" || zone === "updask" || zone === "inputs" || zone === "shelfmenu") return false;
     if (lift) { dropLift(); return true; }
     if (zone === "pmenu") {
@@ -7547,6 +8073,7 @@
   function activate() {
     touched = true;
     if (zone === "settings") { setActivate(); return; }
+    if (zone === "tune") { window.CouchTune.ok(); return; }
     if (zone === "smart") { window.smartHome.ok(); return; }
     if (zone === "remind") { window.Reminders.ok(); return; }
     if (zone === "gear") { var gIt = gearItems()[gi]; if (gIt) gIt.act(); return; }
@@ -7557,6 +8084,7 @@
     if (zone === "menu") { setSleep(SLEEP_CHOICES[menuI]); paintFocus(); return; }
     if (zone === "inputs") { doInputMenu(); paintFocus(); return; }
     if (zone === "ambient") { ambPress(); return; }
+    if (zone === "musicpop") { window.MusicPop.press(); return; }
     if (zone === "np") { npPress(); return; }
     if (zone === "football") {
       openSettings();
@@ -7617,7 +8145,9 @@
       var done = false;
       if (TV && TV.openInput) { try { done = !!TV.openInput(a.id); } catch (e) {} }
       if (!done && !OFFLINE) {
-        api("POST", "/api/key", { key: "input" }).catch(function (e) { status(tBridge(e.key, e.vars, e.message)); });
+        bridgeInput(a.id, a.name, function () {
+          api("POST", "/api/key", { key: "input" }).catch(function (e) { status(tBridge(e.key, e.vars, e.message)); });
+        });
       } else if (!done) {
         note(t("no_inputs"));
       }
@@ -7641,8 +8171,295 @@
   }
 
   // ---------------- Smart home: the rooms and scenes screen (smarthome.js) ----------------
-  function openSmart() { zone = "smart"; clearFocus(); window.smartHome.open(); }
+  function openSmart() { if (guestModeOn()) return; zone = "smart"; clearFocus(); window.smartHome.open(); }
   function closeSmart() { window.smartHome.close(); zone = "grid"; }
+
+  // ---------------- the live settings menu ----------------
+  // A small panel at the side while the home stays on screen: a setting is changed where it can be seen. The settings,
+  // their words and what they do are Home settings' own rows (lookRows, musicRows). tune.js draws the panel and moves in
+  // it; here is what the home does for it: which rows, what has to be on screen for them, and saving once the changing
+  // stops. Its zone is "tune". Closed, TUNE is null, tune.js may not even be loaded, and nothing of it is in the page.
+  var TUNE = null, TUNE_KEY = "tvhome.tune", tuneFiles = null, tuneWait = 0;
+  // not for a child or a guest
+  // (the 2016 Samsungs only know -webkit-transform, which places the panel: not there either)
+  function tuneCan() { return "transform" in document.documentElement.style && !kidsOn() && !guestModeOn(); }
+  function tuneLoad() {
+    if (!tuneFiles) {
+      var file = function (tag, at, name) {
+        return new Promise(function (done, failed) {
+          var e = document.createElement(tag);
+          if (tag === "link") e.rel = "stylesheet";
+          e[at] = name; e.onload = done; e.onerror = failed;
+          document.head.appendChild(e);
+        });
+      };
+      tuneFiles = Promise.all([file("link", "href", "tune.css"), file("script", "src", "tune.js")]);
+      tuneFiles.then(null, function () { tuneFiles = null; });   // asked again the next time
+    }
+    return tuneFiles;
+  }
+  // part: the part to start on (tune.js PARTS); state: where the menu was before the look changed (tuneAgain)
+  function tuneOpen(part, state) {
+    closeGear();
+    paintFocus();
+    if (!tuneCan()) { tuneStop(); return; }
+    var asked = true, go = function (there) {
+      if (!asked) return;
+      asked = false;
+      if (state && !tuneWait) return;   // called off
+      tuneWait = 0;
+      if (TUNE || covered() || screenOffActive || lift || !tuneCan() || ["grid", "shelf", "live", "np", "quick", "people"].indexOf(zone) < 0) return;
+      if (!there) { if (!state) openSettings(); return; }   // its files are missing or slow: the settings themselves are not
+      if (expanded) { expanded = false; dockBack = null; renderGrid(); }
+      TUNE = { from: zone, part: "", key: "", song: false, pop: false, popT: 0, sceneT: 0, saveT: 0, unsaved: false, missed: false, restart: false,
+        snap: state && state.snap || JSON.stringify({ s: ST, look: kept("tvhome.look") }) };
+      zone = "tune";
+      resetIdlePhoto();
+      window.CouchTune.open({
+        t: t, icons: ICONS, rows: tuneRows, has: function (id, keys) {
+          if ((id === "music" || id === "pop") && !((SPOTIFY.enabled && spotifyWorks()) || !OFFLINE || STANDALONE || LOCAL_SPOTIFY)) return false;
+          return !designUse() || id === "saver" || tuneRows(id, keys).length > 0;   // a design may leave nothing of a part to change
+        }, looks: function () { return !designUse(); },
+        part: tunePart, changed: tuneChanged, look: lookSetting, setLook: tuneLook, undone: tuneUndone, now: function () { return JSON.stringify(ST); }, wrote: tuneWrote, restore: tuneRestore, saver: function () { setIdleAmbient(true); },
+        photo: musicPopPhoto, amount: function () { return GLASS_AMT; }, popOn: musicPopOn, popShown: function () { return musicPopShown; },
+        sample: function () { return !!(music && music.sample); }, say: function () { setTimeout(announceFocus, 0); },
+        message: function () { var m = SET.msg; SET.msg = ""; return m; }
+      }, part, state);
+      paintFocus();
+    };
+    tuneLoad().then(function () { go(true); }, function () { go(false); });
+    setTimeout(function () { go(false); }, 3000);
+  }
+  // The look changed and the page started again: the menu comes back where it was, once the home is up.
+  function tuneAgain() {
+    var b = null, n = 0;
+    try { b = JSON.parse(sessionStorage.getItem(TUNE_KEY) || "null"); if (b) sessionStorage.removeItem(TUNE_KEY); } catch (e) {}
+    if (!b || !b.state || Math.abs(Date.now() - b.t) > 60000) return;
+    if (SEEN === null && b.seen) SEEN = b.seen;   // what this TV had read, so a phone's change made meanwhile is kept
+    tuneLoad();
+    tuneWait = setInterval(function () {
+      var up = gridEls.length && !document.documentElement.classList.contains("home-wait");
+      if (!up && ++n < 100) return;
+      clearInterval(tuneWait);
+      if (up) tuneOpen(b.state.part, b.state); else tuneWait = 0;
+    }, 150);
+  }
+  // Until it is back the keys are its own: an OK too many must not open an app under it. Back and Home call it off.
+  function tuneStop() { clearInterval(tuneWait); tuneWait = 0; }
+  // It leaves the page and everything is as it is without it. The zone is the caller's.
+  function tuneEnd() {
+    var T = TUNE;
+    if (!T) return;
+    tunePart("", "");
+    tuneSave();
+    TUNE = null;
+    window.CouchTune.close();
+    sceneTurns();
+    if (T.restart) { restart(); return; }
+    if (T.missed) setTimeout(refresh, 400);   // what waited while it was open, after it has faded out
+  }
+  function tuneClose() {
+    if (!TUNE) return;
+    var from = TUNE.from;
+    tuneEnd();
+    if (zone !== "tune") return;
+    zone = (from === "shelf" && shelfReach()) || (from === "np" && npReach()) || from === "quick" || (from === "people" && peopleOn()) ? from : "grid";
+    paintFocus();
+    resetIdlePhoto();
+  }
+  function tuneSave() {
+    var T = TUNE, dirty = SET.dirty;
+    if (!T || !T.unsaved) return;
+    clearTimeout(T.saveT);
+    T.unsaved = false;
+    TUNE = null;
+    try { saveSettings(); } finally { TUNE = T; SET.dirty = dirty; }   // what was changed here is on screen already: Home settings need not start the page again
+  }
+  // The remote is in the menu, so the home shows no second outline. Only the dock and the row keep one tile picked while
+  // their part is open: their wave, name bubble and movement could not be seen without it.
+  function tunePaint() {
+    var T = TUNE;
+    if (T.painting) return;
+    T.painting = true;
+    try {
+      zone = T.part === "kw" && shelfReach() && shelfEls[s] ? "shelf" : "grid";
+      paintFocus();
+      if (T.part !== "dock" && T.part !== "kw") { clearFocus(); if (DOCK_MAC) setTimeout(magnify, 0); }
+    } finally { zone = "tune"; T.painting = false; }
+    if (T.pop && !musicPopShown) tunePop(60);
+  }
+  // The rows of one part as the home has them now, in the order of keys ("scene:" is every scene). Left out: what changes
+  // nothing in this look, what Lighter home holds off (row.ask: one press here would switch that off as well), and what
+  // a Couch TV Studio design does not use (the same rules as in Home settings).
+  function tuneRows(part, keys) {
+    var all = part === "music" || part === "pop" ? musicRows() : lookRows(), by = {}, out = [], uses = useRules();
+    if (uses) all = all.filter(function (r) { return !r.key || uses[r.key === "digits" ? "clock" : rowRule(r.key)] !== false; });
+    all.forEach(function (r) { if (r.key) by[r.key] = r; });
+    keys.forEach(function (k) {
+      if (!tuneFits(k)) return;
+      if (k === "scene:") { all.forEach(function (r) { if (r.key && r.key.indexOf(k) === 0) out.push(r); }); return; }
+      // two switches show the card: the player's own songs follow spotify.show_card, any other music now_playing
+      if (k === "now-playing" && by["spotify-show-card"] && (!music || music.isSpotify)) { by[k] = by["spotify-show-card"]; by[k].label = t("np_show"); }
+      if (by[k] && !by[k].ask) out.push(by[k]);
+    });
+    return out;
+  }
+  function tuneFits(k) {
+    var scenes = NIGHT && !LOOP && !document.documentElement.classList.contains("aerial-mode");
+    if (k === "spotify-card-style" || k === "spotify-align" || k === "spotify-separate-row" || k === "spotify-sync-colors") return NIGHT;
+    if (k === "clock-style") return NIGHT && !LOOP && !(designUse() && ((CFG.design.elements || {}).clock || {}).style === "solid");   // a design's own white clock
+    if (k === "scene:" || k === "scene-secs") return scenes;
+    if (k === "christmas-look") return !OLED && !LOOP;
+    if (k === "glass-amount") return GLASS_ICONS || (!LOOP && (NIGHT || GLASS === "on"));
+    if (k === "moving-tiles") return !NIGHT || nightPosters();
+    return true;
+  }
+  // The remote is on this row of this part ("" none): what it changes has to be on screen.
+  function tunePart(part, key) {
+    var T = TUNE, was = T.part, song = part === "music" || part === "pop";
+    T.part = part; T.key = key || "";
+    if (song !== T.song) {
+      T.song = song;
+      if (song ? !music || music.state === "idle" || !npVisible() : music && music.sample) {
+        if (!song) music = null;
+        renderNp(); renderShelf(); musicPopFeed();
+        if (!song) refreshMusic();
+      } else if (!song && !npVisible()) { renderNp(); renderShelf(); }   // a paused song that hides its card (spotify.hide_idle)
+    } else if (music && music.sample && music.title !== tuneTitle()) { music = tuneSong(); renderNp(); musicPopFeed(); }
+    T.pop = part === "pop" && musicPopOn();
+    if (T.pop && !musicPopShown) tunePop(key === "spotify-pop-animation" ? 260 : 60);
+    if (!T.pop) { clearTimeout(T.popT); musicPopHide(); }
+    clearTimeout(T.sceneT);
+    if (part === "bg" || was === "bg") tuneScenes(part === "bg");
+    // a scene shows once the remote rests on its row: going past ten of them loads none
+    if (part === "bg" && T.key.indexOf("scene:") === 0) T.sceneT = setTimeout(function look() {
+      var i = SCENES.map(function (x) { return x.id; }).indexOf(T.key.slice(6));
+      if (TUNE !== T || i < 0 || i === scene) return;
+      if (switching) T.sceneT = setTimeout(look, 400); else showScene(i);
+    }, 350);
+    if (part !== was && TUNE.part === part) paintFocus();
+  }
+  function tunePop(ms) {
+    var T = TUNE;
+    clearTimeout(T.popT);
+    T.popT = setTimeout(function () {
+      if (TUNE !== T || !T.pop || musicPopShown || !musicPopOn() || idleAmbientActive || screenOffActive) return;
+      musicPopFeed();
+      if (!musicPopSong()) return;
+      var btns = $("np").querySelectorAll(".np-ctl .nb"), btn = btns[btns.length - 1];
+      musicPopShown = true;
+      window.MusicPop.open(btn ? btn.getBoundingClientRect() : null);
+      window.CouchTune.place();
+    }, ms);
+  }
+  // A row was used. Most of them draw what they change; these need a little more to look as they do after a restart.
+  function tuneChanged(key) {
+    if (key === "glass") glassOn();
+    if (key === "show-clock") glassShown = "";   // drawn while it was hidden, its colours could not be lined up with the photo
+    if (key === "show-clock" || key === "clock-style" || key === "glass-amount") clock();
+    if (key === "scene-secs") sceneTurns();
+    if (key === "keep-watching" && KW_ON) refreshNow();   // its shows were never fetched
+    if (key === "spotify-show-card") renderShelf();
+    if (TUNE.part === "music") fitDate();
+    if (key === "spotify-pop-animation") musicPopHide();   // and in again, which is what was changed
+    paintFocus();
+  }
+  // with no music on, the card and the pop-up show this. A long title where long titles are what is being changed.
+  function tuneTitle() { var n = t("tune_sample"); return /title/.test(TUNE.key) ? [n, n, n, n, n].join(" · ") : n; }
+  function tuneSong() {
+    var local = SPOTIFY.enabled && spotifyWorks(), c = TUNE.cover;
+    if (!c) {   // drawn here: the card's colours come from a cover that is in the page, never from a link
+      var cv = document.createElement("canvas"), x = cv.getContext("2d"), w = cv.width = cv.height = 240, bg = x.createLinearGradient(0, 0, w, w);
+      bg.addColorStop(0, "#ff8a4c"); bg.addColorStop(1, "#7a2f8f");
+      x.fillStyle = bg; x.fillRect(0, 0, w, w);
+      x.fillStyle = "rgba(255,255,255,0.85)";
+      [[84, 160], [148, 146]].forEach(function (p) { x.beginPath(); x.arc(p[0], p[1], 20, 0, 7); x.fill(); });
+      x.fillRect(96, 74, 8, 86); x.fillRect(160, 60, 8, 86);
+      x.beginPath(); x.moveTo(96, 74); x.lineTo(168, 58); x.lineTo(168, 80); x.lineTo(96, 96); x.fill();
+      c = TUNE.cover = cv.toDataURL("image/jpeg", 0.85);
+    }
+    return { sample: true, isSpotify: local, title: tuneTitle(), artist: "Couch TV", album: "", state: "playing", source: "", art: c,
+      duration: 191000, position: 47000, speed: 1, lastUpdateLocal: Date.now(), actions: 0,
+      can_shuffle: true, can_repeat: true, shuffle: "off", repeat: "off", app: { name: t("np_head") } };
+  }
+  // In Background every scene can be looked at, also one that is switched off. Leaving it, only the chosen ones stay.
+  function tuneScenes(all) {
+    if (!tuneFits("scene:") || !sceneEls.length) return;
+    var st = sceneState(), ids = function (l) { return l.map(function (x) { return x.id; }); };
+    var list = st.order.filter(function (id) { return all || st.off.indexOf(id) < 0; }).map(sceneById).filter(Boolean);
+    var now = SCENES[scene], el = sceneEls[scene];
+    if (!el || !now || !list.length || ids(list).join() === ids(SCENES).join()) return;
+    sceneEls.forEach(function (e) { if (e !== el && e.parentNode) e.parentNode.removeChild(e); });
+    clearTimeout(preReadyTimer);
+    switching = false; pendingScene = -1;
+    SCENES = list;
+    buildScenes();
+    var at = ids(list).indexOf(now.id), box = $("scenes");
+    if (at >= 0) { box.replaceChild(el, sceneEls[at]); sceneEls[at] = el; scene = at; return; }   // the one on screen stays as it is
+    if (!el.parentNode) box.insertBefore(el, box.firstChild);
+    scene = 0;   // it was switched off: over to the first one that is on
+    readyScene(0);
+    var first = sceneEls[0];
+    sceneLoaded(first, 4000).then(function () {
+      var at = sceneEls.indexOf(first);   // the list may have changed again meanwhile
+      if (at >= 0 && at === scene) swapScene(at, at);
+      el.classList.remove("on");
+      setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 1600);
+    });
+  }
+  // The look is the one thing the home cannot change in place: the page starts again and the menu comes back (tuneAgain).
+  function tuneLook(id, state) {
+    ST.look = id;
+    keep("tvhome.look", id);
+    tuneRestart(state);
+  }
+  function tuneRestart(state) {
+    state.snap = TUNE.snap;
+    try { sessionStorage.setItem(TUNE_KEY, JSON.stringify({ t: Date.now(), state: state, seen: SEEN })); } catch (e) {}
+    TUNE.unsaved = true;
+    restart();   // saves first
+  }
+  // Every change was taken back: exactly the settings from before, with nothing extra left in them, so config.json still
+  // decides what it decided then. state: the look has to go back too.
+  function tuneUndone(state) {
+    var b = JSON.parse(TUNE.snap);
+    ST = b.s; keep("tvhome.look", b.look); saveSettings(); tuneSecs();
+    if (state) tuneRestart(state);
+  }
+  // One change was taken back while others stay: only what it wrote (tuneWrote) goes back.
+  function tuneRestore(paths, state) {
+    var b = JSON.parse(TUNE.snap), from = b.s;
+    paths.forEach(function (p) {
+      var sp = p.indexOf("spotify.") === 0, k = sp ? p.slice(8) : p, a = sp ? from.spotify || {} : from, to = sp ? ST.spotify : ST;
+      if (!to) return;
+      if (a[k] === undefined) delete to[k]; else to[k] = a[k];
+      if (sp && !from.spotify && !Object.keys(to).length) delete ST.spotify;
+      if (p === "look") keep("tvhome.look", b.look);
+    });
+    if (paths.length) { saveSettings(); tuneSecs(); }
+    if (state) tuneRestart(state);
+  }
+  // which settings differ from before (JSON): a name in ST, or "spotify." and a name in that
+  function tuneWrote(before) {
+    var a = JSON.parse(before), out = [], diff = function (x, y, pre) {
+      Object.keys(Object.assign({}, x, y)).forEach(function (k) {
+        if (canon(x[k]) === canon(y[k])) return;
+        if (!pre && k === "spotify") diff(x[k] || {}, y[k] || {}, "spotify."); else out.push(pre + k);
+      });
+    };
+    diff(a, ST, "");
+    return out;
+  }
+  // the phone's change came in while the menu is open: it is not one of the menu's, so putting everything back keeps it
+  function tuneTaken(remote) {
+    var b = JSON.parse(TUNE.snap);
+    Object.keys(Object.assign({}, ST, remote)).forEach(function (k) {
+      if (canon(ST[k]) === canon(remote[k])) return;
+      if (remote[k] === undefined) delete b.s[k]; else b.s[k] = remote[k];
+    });
+    TUNE.snap = JSON.stringify(b);
+  }
+  function tuneSecs() { SCENE_MS = Math.max(5, parseInt(ST.scene_seconds || HOME.scene_seconds, 10) || 20) * 1000; }   // any number in config.json, also one that is not among the row's steps
 
   // ---------------- the gear tile's menu: Home settings, the TV's own settings, and quick controls ----------------
   var gi = 0, GEAR_SHORT = false;
@@ -7655,6 +8472,7 @@
       { ic: ICONS.sliders, ti: t("gear_home"), sub: updReady() ? t("upd_gear", { v: UPD.latest, c: UPD.current || "" }) : t("gear_home_sub"), act: openSettings },
       { ic: ICONS.gear, ti: t("gear_tv"), sub: t("gear_tv_sub"), act: openTvSettings }
     ];
+    if (!GEAR_SHORT && tuneCan()) items.splice(1, 0, { ic: ICONS.look, ti: t("tune_title"), sub: t("tune_sub"), act: function () { tuneOpen(); } });
     if (!GEAR_SHORT && (nativeSettingsScreen() || (ON_TV && !OFFLINE))) {
       items.push({ ic: ICONS.network, ti: t("network"), sub: t("net_sub"), act: function () { closeGear(); paintFocus(); openSettingsScreen("network"); } });
       items.push({ ic: ICONS.bluetooth, ti: t("bluetooth"), sub: t("bt_sub"), act: function () { closeGear(); paintFocus(); openSettingsScreen("bluetooth"); } });
@@ -7668,6 +8486,8 @@
     return items;
   }
   function openGear() {
+    musicPopClose();
+    if (tuneCan()) tuneLoad();   // ready by the time it is chosen
     zone = "gear"; gi = 0;
     renderGear();
   }
@@ -7758,7 +8578,7 @@
     return api("POST", "/api/settings", body)
       .then(function (j) {
         rec.pending = false; keep(ST_KEY, rec);
-        if (j && j.updated) SEEN = j.updated;
+        if (j && j.updated && !(TUNE && TUNE.unsaved)) SEEN = j.updated;   // changed again since, in the live settings menu: that save asks for the phone's change once more
         var back = j && j.settings && typeof j.settings === "object" && !Array.isArray(j.settings) ? j.settings : null;
         if (ON_TV && back && canon(back) !== canon(ST)) takeServerSettings(back);   // the on-TV app may keep the phone's town or photos; a bridge answers with what it was sent
         // a home computer keeps the phone's town or photos the same way, and names them (kept): only those
@@ -7773,13 +8593,17 @@
   // the server's copy is newer: use it. Under Home settings the screen is drawn again and the home
   // starts again when it closes; anywhere else the home starts again now.
   function takeServerSettings(remote) {
+    if (TUNE && TUNE.unsaved) return;   // changed again since: the save on its way asks once more
+    if (TUNE) tuneTaken(remote);
     ST = remote;
     keepSettings(false);
+    if (TUNE) { TUNE.restart = true; return; }   // not under the remote: when the menu closes
     if (zone !== "settings") restart();
     else { SET.dirty = true; if (!SET.typing && !SET.lift) renderSettings(); }
   }
   // Kept on this TV straight away; handed to the bridge a moment later (pending until it has it).
   function saveSettings() {
+    if (TUNE) { TUNE.unsaved = true; clearTimeout(TUNE.saveT); TUNE.saveT = setTimeout(tuneSave, 700); return; }   // the live settings menu: once, when the changing stops
     var rec = keepSettings(true);
     SET.dirty = true;
     if (OFFLINE || data.bridge === false) return;
@@ -7797,8 +8621,10 @@
   function syncSettings() {
     return api("GET", "/api/settings").then(function (j) {
       if (j && j.mode === "bridge") BRIDGE_PHONE = true;   // this computer serves the phone's Home settings page
+      if (TUNE) tuneSave();   // what was just changed in the live settings menu goes with this, as a pending copy
       var rec = kept(ST_KEY), remote = j.settings && typeof j.settings === "object" && !Array.isArray(j.settings) ? j.settings : null;
       if (SEEN === null || !rec || !rec.pending) SEEN = j.updated || "";   // a pending copy keeps the older SEEN it was made from
+      if (rec && rec.pending) clearTimeout(pushTimer);   // once: a second time, with the new SEEN, it would undo what the phone changed
       if (rec && rec.pending) return pushSettings(rec);   // SEEN is still the older one: the server keeps any newer phone change
       if (!remote || (!j.updated && !Object.keys(remote).length)) {   // the bridge has none yet: it gets ours
         if (Object.keys(ST).length) return pushSettings(keepSettings(true));
@@ -8049,7 +8875,7 @@
   function sectionRowsAll(id) {
     if (id === "phone") return setupPhoneRows();
     if (id === "picture") return lookRows().concat(musicRows());
-    if (id === "remote") return quickRows().concat(appsRows());
+    if (id === "remote") return quickRows().concat(focusReturnRow(), appsRows());
     if (id === "thistv") return thisTvRows();
     if (id === "more") return moreRows();
     if (id === "football") return footballRows();
@@ -8877,6 +9703,8 @@
     });
   }
   var SECS_STEPS = [10, 15, 20, 30, 45, 60, 120];
+  // the choice d steps on from now (1 without d, less than 0 is back), going round at the ends
+  function turn(list, now, d) { var n = list.length; return list[((list.indexOf(now) + (d || 1)) % n + n) % n]; }
   function setLighter(on) {
     LIGHTER = on; ST.lighter = LIGHTER; saveSettings();
     document.documentElement.classList.toggle("lighter", LIGHTER); if (LOOP) loopLighter(); ambientSync(); movingTiles(); renderShelf(); paintFocus();
@@ -8897,6 +9725,11 @@
       rows.push({ kind: "choice", key: "look:" + id, label: t("look_" + id), sub: id === "loop" ? "" : t("look_" + id + "_sub"), checked: look === id,
         act: function () { ST.look = id; keep("tvhome.look", id); saveSettings(); } });
     });
+    rows.push({ kind: "cycle", key: "wallpaper", label: t("wallpaper_light"),
+      value: dg(String(wallpaper)) + "%", act: function () {
+        setWallpaper(WALLPAPER[(WALLPAPER.indexOf(wallpaper) + 1) % WALLPAPER.length]);
+        keep(bedroomKey + ".wallpaper", wallpaper);
+      } });
     var hours = bedroomHours();
     rows.push({ kind: "cycle", key: "bedroom", label: t("bedroom_mode"),
       sub: t("bedroom_sub", { start: dg(hours.start), end: dg(hours.end) }),
@@ -8925,7 +9758,7 @@
     st.order.forEach(function (id) {
       var sc = sceneById(id);
       if (!sc) return;
-      var label = sc.dailyBing ? t("scene_bing_daily") : sc.own ? t("scene_photo", { n: sc.n }) : sc.mine ? sc.name || t("scene_mine", { n: sc.n }) : t("scene_" + id);
+      var label = sc.dailyBing ? t("scene_bing_daily") : sc.own ? t("scene_photo", { n: sc.n }) : sc.mine ? sc.name || t("scene_mine", { n: sc.n }) : t("scene_" + id.replace("w-", ""));
       rows.push({ kind: "check", key: "scene:" + id, label: label,
         thumb: sc.src || (sc.photo ? "backgrounds/" + sc.photo + ".jpg" : ""), checked: st.off.indexOf(id) < 0,
         act: function () { toggleScene(id); }, move: function (d) { moveScene(id, d); } });
@@ -8934,8 +9767,8 @@
       SUN_SYNC = !SUN_SYNC; ST.sun_sync = SUN_SYNC; saveSettings(); if (SUN_SYNC) applySunSync();
     } });
     var secs = Math.round(SCENE_MS / 1000);
-    rows.push({ kind: "cycle", key: "scene-secs", label: t("scene_secs"), value: t("n_secs", { n: secs }), act: function () {
-      var i = SECS_STEPS.indexOf(secs), n = i < 0 ? 20 : SECS_STEPS[(i + 1) % SECS_STEPS.length];
+    rows.push({ kind: "cycle", key: "scene-secs", label: t("scene_secs"), value: t("n_secs", { n: secs }), act: function (d) {
+      var n = SECS_STEPS.indexOf(secs) < 0 ? 20 : turn(SECS_STEPS, secs, d);
       ST.scene_seconds = n; SCENE_MS = n * 1000; saveSettings();
     } });
     rows.push({ kind: "cycle", key: "clock", label: t("clock"), value: CLOCK24 ? t("clock_24") : t("clock_12"), act: function () {
@@ -8984,9 +9817,8 @@
     var homeIdleOverridden = SMART_IDLE_CONFIG && SMART_IDLE_CONFIG.home_idle_minutes !== SMART_IDLE.home_idle_minutes;
     rows.push({ kind: "cycle", key: "smart-idle-home", label: t("smart_idle_home"),
       sub: homeIdleOverridden ? t("smart_idle_config_ignored") : undefined,
-      value: SMART_IDLE.home_idle_minutes ? t("n_min", { n: SMART_IDLE.home_idle_minutes }) : t("off"), act: function () {
-        var i = SMART_IDLE_HOME_STEPS.indexOf(SMART_IDLE.home_idle_minutes);
-        SMART_IDLE.home_idle_minutes = SMART_IDLE_HOME_STEPS[(i + 1) % SMART_IDLE_HOME_STEPS.length];
+      value: SMART_IDLE.home_idle_minutes ? t("n_min", { n: SMART_IDLE.home_idle_minutes }) : t("off"), act: function (d) {
+        SMART_IDLE.home_idle_minutes = turn(SMART_IDLE_HOME_STEPS, SMART_IDLE.home_idle_minutes, d);
         ST.smart_idle = SMART_IDLE; saveSettings(); resetSmartIdle(); renderSettings();
       } });
     if (homeIdleOverridden) {
@@ -9062,8 +9894,8 @@
     // glass panels: off, on, on with no blur (for slower TVs)
     rows.push(head(t("glass_head")));
     // (not in the Loop look, whose material is its own: html.glass stays off there, readConfig)
-    if (!LOOP) rows.push({ kind: "cycle", key: "glass", label: t("glass"), value: GLASS === "lite" ? t("glass_lite") : GLASS === "on" ? t("on") : t("off"), act: function () {
-      GLASS = GLASS === "off" ? "on" : GLASS === "on" ? "lite" : "off"; ST.glass = GLASS; saveSettings(); movingTiles();
+    if (!LOOP) rows.push({ kind: "cycle", key: "glass", label: t("glass"), value: GLASS === "lite" ? t("glass_lite") : GLASS === "on" ? t("on") : t("off"), act: function (d) {
+      GLASS = turn(["off", "on", "lite"], GLASS, d); ST.glass = GLASS; saveSettings(); movingTiles();
     } });
     // the focused tile's slow sway: off by itself with glass "lite", and here for a TV that flickers (#52)
     // Lighter home holds both off: the row says so, and OK asks to turn Lighter home off and this on (g23)
@@ -9110,8 +9942,8 @@
         saveSettings();
       } });
     rows.push({ kind: "toggle", key: "lighter", label: t("lighter"), value: LIGHTER ? t("on") : t("off"), act: function () { setLighter(!LIGHTER); } });
-    rows.push({ kind: "toggle", key: "icon-style", label: t("icon_style"), value: t("icon_style_" + ICON_SET), sub: t("icon_style_sub"), act: function () {
-      ICON_SET = ICON_SETS[(ICON_SETS.indexOf(ICON_SET) + 1) % ICON_SETS.length]; ST.icon_set = ICON_SET; saveSettings(); renderGrid();
+    rows.push({ kind: "toggle", key: "icon-style", label: t("icon_style"), value: t("icon_style_" + ICON_SET), sub: t("icon_style_sub"), act: function (d) {
+      ICON_SET = turn(ICON_SETS, ICON_SET, d); ST.icon_set = ICON_SET; saveSettings(); renderGrid();
     } });
     rows.push({ kind: "toggle", key: "gear-short", label: t("gear_short"), value: GEAR_SHORT ? t("on") : t("off"), act: function () {
       GEAR_SHORT = !GEAR_SHORT; ST.gear_menu = GEAR_SHORT ? "short" : "full"; saveSettings();
@@ -9335,10 +10167,8 @@
     var isMini = (SPOTIFY.card_style || "compact") === "mini";
     var headMode = SPOTIFY.separate_row === false || SPOTIFY.separate_row === "kw" ? "kw" : (SPOTIFY.separate_row === "none" ? "none" : "np");
     var rows = [
-      { kind: "cycle", key: "spotify-separate-row", label: t("spotify_separate_row"), value: t("spotify_heading_" + headMode), act: function () {
-        var cur = SPOTIFY.separate_row === false || SPOTIFY.separate_row === "kw" ? "kw" : (SPOTIFY.separate_row === "none" ? "none" : "np");
-        var choices = ["np", "kw", "none"];
-        SPOTIFY.separate_row = choices[(choices.indexOf(cur) + 1) % choices.length];
+      { kind: "cycle", key: "spotify-separate-row", label: t("spotify_separate_row"), value: t("spotify_heading_" + headMode), act: function (d) {
+        SPOTIFY.separate_row = turn(["np", "kw", "none"], headMode, d);
         keep("separate_row", SPOTIFY.separate_row); renderNp(); renderShelf(); renderSettings();
       } },
       { kind: "cycle", key: "spotify-card-style", label: t("spotify_card_style"), value: t("spotify_style_" + (SPOTIFY.card_style || "compact")), act: function () {
@@ -9359,19 +10189,26 @@
         keep("mini_art", SPOTIFY.mini_art); renderNp();
       } });
     } else {
-      rows.push({ kind: "cycle", key: "spotify-align", label: t("spotify_align"), value: t("spotify_align_" + (SPOTIFY.align || "classic")), act: function () {
-        var choices = ["classic", "center", "dock_center"];
-        SPOTIFY.align = choices[(choices.indexOf(SPOTIFY.align || "classic") + 1) % choices.length];
+      rows.push({ kind: "cycle", key: "spotify-align", label: t("spotify_align"), value: t("spotify_align_" + (SPOTIFY.align || "classic")), act: function (d) {
+        SPOTIFY.align = turn(["classic", "center", "dock_center"], SPOTIFY.align || "classic", d);
         keep("align", SPOTIFY.align); applySpotifyAlign(); renderGrid(); renderShelf();
       } });
     }
+    // only where the card would otherwise stand apart from the row (spotifyRow)
+    if (NIGHT && !LOOP && LOCAL_SPOTIFY) rows.push({ kind: "toggle", key: "spotify-wide-card", label: t("spotify_wide_card"), value: SPOTIFY.wide_card ? t("on") : t("off"), act: function () {
+      SPOTIFY.wide_card = !SPOTIFY.wide_card; keep("wide_card", SPOTIFY.wide_card); renderNp(); renderGrid(); renderShelf();
+    } });
+    if (NIGHT && !LOOP && LOCAL_SPOTIFY && SPOTIFY.wide_card) rows.push({ kind: "cycle", key: "spotify-card-width", label: t("spotify_card_width"), value: t("spotify_card_width_" + SPOTIFY.card_width), act: function () {
+      SPOTIFY.card_width = SPOTIFY.card_width === "slim" ? "wide" : "slim";
+      keep("card_width", SPOTIFY.card_width); musicPopChanged(); renderGrid(); renderShelf();
+    } });
+    rows = rows.concat(musicPopRows(keep));
     return rows.concat([
       { kind: "toggle", key: "spotify-show-app", label: t("spotify_show_app"), value: SPOTIFY.show_app !== false ? t("on") : t("off"), act: function () {
         SPOTIFY.show_app = SPOTIFY.show_app === false; keep("show_app", SPOTIFY.show_app); renderNp();
       } },
-      { kind: "cycle", key: "spotify-title-mode", label: t("spotify_title_mode"), value: t("spotify_title_" + (SPOTIFY.title_mode || "pingpong")), act: function () {
-        var choices = ["dots", "pingpong", "continuous"];
-        SPOTIFY.title_mode = choices[(choices.indexOf(SPOTIFY.title_mode || "pingpong") + 1) % choices.length];
+      { kind: "cycle", key: "spotify-title-mode", label: t("spotify_title_mode"), value: t("spotify_title_" + (SPOTIFY.title_mode || "pingpong")), act: function (d) {
+        SPOTIFY.title_mode = turn(["dots", "pingpong", "continuous"], SPOTIFY.title_mode || "pingpong", d);
         keep("title_mode", SPOTIFY.title_mode); renderNp();
       } },
       { kind: "toggle", key: "spotify-adaptive-tint", label: t("spotify_adaptive_tint"), value: SPOTIFY.adaptive_tint !== false ? t("on") : t("off"), act: function () {
@@ -9383,6 +10220,43 @@
       { kind: "toggle", key: "spotify-waveform", label: t("spotify_waveform"), value: SPOTIFY.waveform !== false ? t("on") : t("off"), act: function () {
         SPOTIFY.waveform = SPOTIFY.waveform === false; keep("waveform", SPOTIFY.waveform); renderNp();
       } }
+    ]);
+  }
+
+  function musicPopChanged() {
+    musicPopRefresh();
+    renderNp();
+  }
+  // The music pop-up (spotify.pop_up). Its buttons, border, dimming, details and speed are in config.json only.
+  function musicPopRows(keep) {
+    function toggle(k) {
+      return { kind: "toggle", key: "spotify-" + k.replace(/_/g, "-"), label: t("spotify_" + k), value: SPOTIFY[k] ? t("on") : t("off"), act: function () {
+        SPOTIFY[k] = !SPOTIFY[k]; keep(k, SPOTIFY[k]); musicPopChanged();
+      } };
+    }
+    function keepPop(k, v) {   // only what was chosen here is saved, so the rest still follows config.json
+      var saved = ST.spotify && ST.spotify.pop;
+      if (!saved || typeof saved !== "object" || Array.isArray(saved)) saved = {};
+      saved[k] = v; SPOTIFY.pop[k] = v;
+      keep("pop", saved); musicPopChanged();
+    }
+    function cycle(k, choices, off) {   // off: the choice that says Off
+      var v = choices[Math.max(0, choices.indexOf(SPOTIFY.pop[k]))];
+      return { kind: "cycle", key: "spotify-pop-" + k.replace(/_/g, "-"), label: t("spotify_pop_" + k), value: v === off ? t("off") : t("spotify_pop_" + k + "_" + v), act: function (d) {
+        keepPop(k, turn(choices, v, d));
+      } };
+    }
+    var rows = [toggle("pop_up")], auto = SPOTIFY.pop.auto_open === true;
+    if (!SPOTIFY.pop_up) return rows;
+    return rows.concat([
+      cycle("style", ["glass", "solid", "cover", "minimal"]),
+      cycle("layout", ["wide", "tall", "compact"]),
+      cycle("size", ["m", "l", "s"]),
+      cycle("position", ["center", "bottom", "left", "right"]),
+      cycle("animation", ["grow", "fade", "slide", "none"], "none"),
+      cycle("title_scroll", ["same", "pingpong", "continuous", "off"], "off"),
+      toggle("card_hold"),
+      { kind: "toggle", key: "spotify-pop-auto-open", label: t("spotify_pop_auto_open"), value: auto ? t("on") : t("off"), act: function () { keepPop("auto_open", !auto); } }
     ]);
   }
 
@@ -9559,7 +10433,7 @@
   }
 
   function appsRows() {
-    var arr = arrangeItems(), rows = [];
+    var arr = arrangeItems(true), rows = [];
     var hidden = data.apps.filter(function (a) { return HIDDEN_TV.indexOf(a.package) >= 0; });
     if (!arr.items.length && !hidden.length) return [info("apps-none", t("apps_none"))];
     var row = function (it, where) {
@@ -9567,7 +10441,7 @@
         act: function () { cycleApp(it.package); },
         move: where === "app_hidden" ? null : function (d) { moveAppRow(it.package, d); } };
     };
-    rows.push(head(t("apps_home", { n: arr.line, max: DOCK_APPS })));
+    rows.push(head(t("apps_home", { n: arr.line, max: arr.max })));
     arr.items.slice(0, arr.line).forEach(function (it) { rows.push(row(it, "app_on_home")); });
     rows.push(head(t("apps_more")));
     arr.items.slice(arr.line).forEach(function (it) { rows.push(row(it, "app_in_more")); });
@@ -9600,8 +10474,9 @@
   // To the end of the dock; a full dock sends its last app behind More apps (as holding OK does).
   function appToHome(pkg) {
     var o = data.order, i = o.packages.indexOf(pkg);
+    if (o.design && CouchDesign.pulledOut({ package: pkg })) { persistOrder(); return; }   // on the screen already, not in the dock
     if (i >= 0) o.packages.splice(i, 1);
-    if (o.line < DOCK_APPS) { o.packages.splice(o.line, 0, pkg); o.line += 1; }
+    if (o.line < (o.max || DOCK_APPS)) { o.packages.splice(o.line, 0, pkg); o.line += 1; }
     else {
       o.packages.splice(o.line - 1, 0, pkg);
       SET.msg = t("moved_more", { name: nameOf(o.packages[o.line]) });
@@ -9611,10 +10486,10 @@
   // Up and down while an app is picked up; across the line moves it between home and More apps.
   function moveAppRow(pkg, d) {
     var o = data.order, i = o.packages.indexOf(pkg), j = i + d;
-    if (i < 0) return;
+    if (i < 0 || (o.design && CouchDesign.pulledOut({ package: pkg }))) return;
     var swap = function (a, b) { var x = o.packages[a]; o.packages[a] = o.packages[b]; o.packages[b] = x; };
     if (d > 0 && i === o.line - 1) o.line -= 1;
-    else if (d < 0 && i === o.line) { if (o.line < DOCK_APPS) o.line += 1; else swap(i, i - 1); }
+    else if (d < 0 && i === o.line) { if (o.line < (o.max || DOCK_APPS)) o.line += 1; else swap(i, i - 1); }
     else if (j >= 0 && j < o.packages.length) swap(i, j);
     renderGrid();
   }
@@ -9735,6 +10610,14 @@
     if (q === "tvsettings" && OFFLINE && !(TV && (TV.launch || TV.openSettings))) return t("quick_needs_bridge");
     if (q === "extend" && !devCan()) return t("quick_needs_devmode");
     return "";
+  }
+  // where Up and Down land between the dock and the cards above it (home.focus_return)
+  function focusReturnRow() {
+    return { kind: "cycle", key: "focus-return", label: t("focus_return"), sub: t("focus_return_sub"), value: t("focus_return_" + FOCUS_RETURN), act: function () {
+      var steps = ["nearest", "smart", "row"];
+      FOCUS_RETURN = steps[(steps.indexOf(FOCUS_RETURN) + 1) % steps.length];
+      ST.focus_return = FOCUS_RETURN; saveSettings();
+    } };
   }
   function setQuick(list) { QUICK = list; ST.quick = list.slice(); saveSettings(); renderQuick(); }
   function toggleQuick(q) {
@@ -10378,6 +11261,7 @@
     ST = apps;
     keep("tvhome.look", null);
     keep(bedroomKey, null);
+    keep(bedroomKey + ".wallpaper", null);
     if (window.I18N) window.I18N.set(HOME.language || window.I18N.device());
     saveSettings();
     staticText();
@@ -10586,6 +11470,7 @@
       '<span class="sl"><b>' + esc(label) + "</b>" + sub + "</span>" + value + tail + "</div>";
   }
   function renderSettings() {
+    if (TUNE) return;   // a row used from the live settings menu: the screen behind these rows is not there
     var rows = rowsNow();
     if (SET.sub && !rows.length) { SET.sub = null; rows = rowsNow(); }
     if (SET.col === "rows") {
@@ -10686,7 +11571,7 @@
 
   // Focus is never lost: after any key, if nothing shows focus, the first dock app gets it.
   function ensureFocus() {
-    if (document.querySelector(".focus")) return;
+    if (zone === "musicpop" || zone === "tune" || document.querySelector('.focus:not([id^="mp-"])')) return;   // the closed pop-up keeps its own
     zone = "grid"; g = 0;
     paintFocus();
   }
@@ -10695,7 +11580,39 @@
   // Works for remotes that repeat the key while it is held and for ones that only send the press
   // and, later, the release. One press is one action: a pick-up never also opens the app.
   var okDown = false, okHeld = false, okTimer = null;
-  function okReset() { okDown = false; okHeld = false; clearTimeout(okTimer); pressTile(false); }
+  function okReset() { okDown = false; okHeld = false; okPop = okPopLate = ""; clearTimeout(okTimer); pressTile(false); }
+
+  // The music pop-up is quicker: OK on the button that opens it, and inside it, acts on the press itself. That press
+  // is then used up: no repeat and no key up does anything more, except for spotify.card_hold: still held after
+  // HOLD_MS (or a repeat, as in the keydown below) it plays or pauses, and letting go closes the pop-up.
+  // okPop: "" no such press, "hold" waiting to see if it is held, "held" it was, "done" nothing more to do.
+  // okPopLate: what waits for the key up (musicControl).
+  var okPop = "", okPopLate = "";
+  function popKeyDown() {
+    var inside = zone === "musicpop", btn = inside || zone !== "np" || npSub !== "btns" || !musicPopOn() ? null : npButtons()[npI];
+    if (!inside && !(btn && (btn.act || btn[0]) === "expand")) return false;
+    touched = true;
+    okPop = "done";
+    if (inside) window.MusicPop.press();
+    else {
+      musicPopOpen();
+      if (SPOTIFY.card_hold !== false) { okPop = "hold"; okTimer = setTimeout(popHeld, HOLD_MS); }
+    }
+    blip(0, 0);
+    return true;
+  }
+  function popHeld() {
+    if (okPop !== "hold") return;
+    clearTimeout(okTimer);
+    okPop = "held";
+    if (zone === "musicpop") musicControl("play_pause");
+  }
+  function popKeyUp() {
+    var was = okPop, late = okPopLate;
+    okReset();
+    if (was === "held") musicPopClose();
+    else if (late) musicControl(late);
+  }
 
   // A short navigation click on every arrow and OK, like the TV's own launcher.
   var AC = null, SOUND = true;
@@ -10773,6 +11690,7 @@
     if (zone === "makeit") makeitClose();
     if (kidsOn()) { window.KidsMode.askPin(); return; }
     if (idlePhotoInput(null)) return;
+    if (zone === "tune") { tuneClose(); return; }
     if (zone === "gear" || zone === "settings" || zone === "smart" || zone === "remind" || zone === "appmenu" || zone === "shelfmenu" || zone === "updask" || zone === "inputs") { goHome(); return; }
     openGear();
   }
@@ -10802,6 +11720,7 @@
     if (zone === "menu") { i = inList(kids("sleep-menu"), el); return i >= 0 ? { zone: "menu", i: i } : null; }
     if (zone === "gear" || zone === "updask") { i = inList(kids("gear-pop", ".grow"), el); return i >= 0 ? { zone: zone, i: i } : null; }
     if (zone === "appmenu") { i = inList(kids("app-pop", ".grow"), el); return i >= 0 ? { zone: "appmenu", i: i } : null; }
+    if (zone === "tune") { i = window.CouchTune.at(el); return i >= 0 ? { zone: "tune", i: i } : null; }
     if (zone === "settings") {
       if (SET.typing || SET.lift) return null;
       if ((i = inList(kids("set-secs"), el)) >= 0) return { zone: "settings", sec: i };
@@ -10818,7 +11737,8 @@
     if (peopleOn() && isHead() && inList([$("people")], el) >= 0) return { zone: "people", i: 0 };
     var npBtns = kids("np", ".nb");
     if ((i = inList(npBtns, el)) >= 0) return { zone: "np", i: i };
-    if (AMBIENT_MUSIC && inList([$("np"), $("np-slot")], el) >= 0) return { zone: "ambient_open", i: 1 };
+    if (musicPopOn() && npReach() && inList([$("np")], el) >= 0) return { zone: "np", i: npButtons().length - 1 };
+    if (ambientOn() && inList([$("np"), $("np-slot")], el) >= 0) return { zone: "ambient_open", i: 1 };
     return null;
   }
   function pointTo(p, clicked) {
@@ -10844,6 +11764,7 @@
       renderAmbientMusic();
       return true;
     }
+    if (p.zone === "tune") return window.CouchTune.point(p.i);
     if (p.zone === "menu") { if (menuI === p.i) return false; menuI = p.i; renderMenu(); return true; }
     if (p.zone === "gear") { if (gi === p.i) return false; gi = p.i; renderGear(); return true; }
     if (p.zone === "updask") { if (ai === p.i) return false; ai = p.i; renderAsk(); return true; }
@@ -10926,8 +11847,11 @@
       if (kidsOn()) return;
       var p = pointAt(e.target);
       if (!p) {
+        // a click beside the music pop-up closes it. By place: its dimming lies over all of it
+        var mp = zone === "musicpop" && document.querySelector("#music-pop .mp-pop").getBoundingClientRect();
+        if (mp && (e.clientX < mp.left || e.clientX > mp.right || e.clientY < mp.top || e.clientY > mp.bottom)) musicPopClose();
         // a click beside an open menu closes it, as Back does
-        if (["menu", "gear", "appmenu", "shelfmenu", "inputs", "pmenu"].indexOf(zone) >= 0) {
+        if (["menu", "gear", "appmenu", "shelfmenu", "inputs", "pmenu", "tune"].indexOf(zone) >= 0) {
           e.preventDefault();
           document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
         }
@@ -10962,11 +11886,14 @@
     if (zone === "welcome") { welcomeKey(e); return; }   // the first-run welcome has the remote
     if (zone === "makeit") { makeitKey(e); return; }     // the first-run Make it yours card
     if (kidsOn()) { okReset(); if (window.KidsMode.key(e)) e.preventDefault(); return; }
+    if (tuneWait) { okReset(); e.preventDefault(); if (isBack(e)) tuneStop(); return; }   // a new look: the live settings menu is on its way back
     if (idlePhotoInput(e)) return;
     if (typingKey(e)) return;   // typing a place or a name: the keys belong to the text box
     if (zone === "remind" && window.Reminders && window.Reminders.typingKey(e)) return;   // typing a reminder (#407)
     if (isOk(e)) {
       e.preventDefault();
+      if (okPop) { popHeld(); return; }   // the same press, still held
+      if (!e.repeat && !okDown && popKeyDown()) { resetIdlePhoto(); return; }
       // a held key repeating: Android's long press. The hold happens now (an ADB long press sends the
       // repeat at once and lets go straight after), so the key up never opens the focused app.
       // A second down with no up between is the key still held, repeat mark or not (a TCL's WebView
@@ -11004,6 +11931,7 @@
   });
   document.addEventListener("keyup", function (e) {
     if (screenOffActive || idleAmbientActive) {
+      if (isOk(e)) okReset();
       e.preventDefault();
       e.stopPropagation();
       return;
@@ -11024,6 +11952,7 @@
     }
     if (!isOk(e) || isTyping()) return;
     e.preventDefault();
+    if (okPop) { popKeyUp(); resetIdlePhoto(); return; }
     if (!okDown) return;
     var held = okHeld;
     okReset();
@@ -11055,9 +11984,13 @@
   }
 
   function render() {
+    document.documentElement.classList.toggle("guest-mode-on", guestModeOn());
+    renderPeople();
     renderShelf();
     renderGrid();
-    if (!touched && zone !== "updask" && zone !== "welcome" && !restoreFocus()) startFocus();
+    var overPop = zone === "musicpop";   // it opened by itself before the home was filled: Back goes to where the home starts
+    if (!touched && zone !== "updask" && zone !== "welcome" && zone !== "tune" && !restoreFocus()) startFocus();
+    if (overPop) { if (!touched) musicPopFrom = zone; zone = "musicpop"; }
     paintFocus();
     kidSync();
     if (kidsOn()) window.KidsMode.rerender();
@@ -11149,13 +12082,18 @@
     });
   }
 
+  // home.skip_watch_next plus the apps hidden on this TV (keep-merge.js skipped, #504)
+  function keepSkip(skip) {
+    return window.KeepMerge ? window.KeepMerge.skipped(skip, HIDDEN_TV) : (Array.isArray(skip) ? skip : []);
+  }
+
   // The recommendation cards apps post as notifications (a Fire TV's Netflix; AppPicks.kt) come after the real
   // Keep watching cards, as many as fit. TV.appPicks() is empty until notification access is granted.
   function withPicks(cards, dismissed) {
     if (!(TV && TV.appPicks && window.KeepMerge)) return cards;
     var picks = [];
     try { picks = JSON.parse(TV.appPicks()) || []; } catch (e) {}
-    return picks.length ? window.KeepMerge.addPicks(cards, picks, Math.max(KEEP_MAX, cards.length), HOME.skip_watch_next || [], dismissed) : cards;
+    return picks.length ? window.KeepMerge.addPicks(cards, picks, Math.max(KEEP_MAX, cards.length), keepSkip(HOME.skip_watch_next), dismissed) : cards;
   }
 
   // Android's Watch Next rows carry no person: each goes to whoever was on the couch when it came in or changed
@@ -11187,6 +12125,10 @@
     if (zone === "settings" && !lift && !OFFLINE && data.bridge !== false) return syncSettings().then(function () {}, function () {});
     // never reshuffle under something being moved, or under the settings screen
     if (lift || zone === "pmenu" || zone === "settings" || zone === "gear" || zone === "smart" || zone === "remind" || zone === "updask") return Promise.resolve();
+    if (TUNE) {   // nor under the live settings menu: when it closes. Only a guest is not kept waiting
+      TUNE.missed = true;
+      return guestModeSync().then(function () { if (TUNE && !tuneCan()) tuneClose(); }, function () {});
+    }
     if (refreshing && Date.now() - refreshAt < 1500) return refreshing;
     refreshAt = Date.now();
     return refreshing = refreshNow();
@@ -11201,7 +12143,7 @@
       if (TV && TV.watchNext && KW_ON) {
         var wn = [];
         try { wn = JSON.parse(TV.watchNext()) || []; } catch (e) {}
-        var skipPkgs = (window.COUCH_CONFIG && window.COUCH_CONFIG.home && window.COUCH_CONFIG.home.skip_watch_next) || [];
+        var skipPkgs = keepSkip(window.COUCH_CONFIG && window.COUCH_CONFIG.home && window.COUCH_CONFIG.home.skip_watch_next);
         var dismissed = kept("tvhome.dismissed_shows") || [];
         wn = wn.filter(function (it) {
           var pkg = (it.app && it.app.package) || it.package || "";
@@ -11253,7 +12195,7 @@
             if (HOME.watch_next_with_bridge === true && !kid && TV && TV.watchNext && window.KeepMerge) {
               var wn = [];
               try { wn = JSON.parse(TV.watchNext()) || []; } catch (e) {}
-              items = window.KeepMerge.merge(items, wnByPerson(wn)(p, wn), KEEP_MAX, HOME.skip_watch_next || [], dismissed);
+              items = window.KeepMerge.merge(items, wnByPerson(wn)(p, wn), KEEP_MAX, keepSkip(HOME.skip_watch_next), dismissed);
             }
             if (!kid) items = withPicks(items, dismissed);
             data.showsBy[p.id] = items.slice(0, KEEP_MAX);
@@ -11282,6 +12224,8 @@
       window.KidsMode ? window.KidsMode.refresh() : Promise.resolve(),
       // the guest's name, if the phone remote changed it
       guestSync(),
+      // one-tap Guest Mode privacy toggle (/api/guest-mode, separate from guest stays above)
+      guestModeSync(),
       // the on-TV app's own ADB link: Quit app and Restart app need it
       ON_TV && !OFFLINE ? api("GET", "/api/adb", null, 6000).then(function (j) { ON_TV_ADB = !!(j && j.connected); }, function () { ON_TV_ADB = false; }) : Promise.resolve()
     ];
@@ -11498,9 +12442,15 @@
     // each photo's id, at the same place as data().photos, for a Photo or Art frame picked on this TV
     out.photoIds = (Array.isArray(ST.photos) ? ST.photos : []).filter(function (p) { return p && (p.file || p.url); }).map(function (p) { return p.id || ""; });
     if (r.wifi) out.wifi = { ssid: r.wifi.ssid, pass: r.wifi.pass, sec: r.wifi.sec, hidden: r.wifi.hidden, qr: CouchAtHome.wifiQr(r.wifi) };
-    // a calendar link with nothing read yet: read it now, not at the next minute
-    if (r.cal && !CAL.events && !CAL.busy && !CAL.err && ahWants("agenda")) setTimeout(function () { calRefresh(false); }, 0);
-    out.cal = { set: !!r.cal, events: CAL.events, err: CAL.err, at: CAL.at, can: calCan() };
+    if (guestModeOn()) {
+      out.note = null;
+      out.lists = [];
+      out.cal = { set: false, events: [], err: "", at: 0, can: false };
+    } else {
+      // a calendar link with nothing read yet: read it now, not at the next minute
+      if (r.cal && !CAL.events && !CAL.busy && !CAL.err && ahWants("agenda")) setTimeout(function () { calRefresh(false); }, 0);
+      out.cal = { set: !!r.cal, events: CAL.events, err: CAL.err, at: CAL.at, can: calCan() };
+    }
     // the Welcome widget's guest (name source "calendar" in a design): the stay now, from this TV's link
     if (stayLink(r) && !STAY.events && !STAY.busy && !STAY.err && ahWants("welcome")) setTimeout(function () { stayRefresh(false); }, 0);
     out.stay = { set: !!stayLink(r), view: stayView(r), err: STAY.err, at: STAY.at, can: calCan() };
@@ -11508,7 +12458,9 @@
     if (booksSet(r) && !STAY.events && !STAY.busy && !STAY.err && ahWants("agenda")) setTimeout(function () { stayRefresh(false); }, 0);
     out.books = { set: booksSet(r), events: booksSet(r) ? booksEvents(r) : null, err: STAY.err };
     var ps = photoDates();
-    out.memory = { photos: ps.length, dated: ps.filter(function (p) { return p.date; }).length, today: CouchAtHome.onThisDay(ps, new Date()), week: CouchAtHome.nearDay(ps, new Date(), 3) };
+    out.memory = guestModeOn()
+      ? { photos: 0, dated: 0, today: [], week: [] }
+      : { photos: ps.length, dated: ps.filter(function (p) { return p.date; }).length, today: CouchAtHome.onThisDay(ps, new Date()), week: CouchAtHome.nearDay(ps, new Date(), 3) };
     // On this day is chosen per TV in the account (details.photos.on_this_day: false here): this TV shows none
     var otd = ACCOUNT && ACCOUNT.details && ACCOUNT.details.photos;
     if (otd && otd.on_this_day === false) { out.memory.today = []; out.memory.week = []; }
@@ -11541,6 +12493,31 @@
     ahEdit(function (x) { var n = CouchAtHome.guestFull(name); if (n) x.guest = { name: n, at: at }; else x.guest = { name: "", at: at }; });
     ahWrite("tvhome.athome.guestat", at);
     if (!OFFLINE && !MOCK && !PREVIEW) api("POST", "/api/guest", { name: CouchAtHome.guestFull(name) }).then(function () {}, function () {});
+  }
+  // One-tap Guest Mode (/api/guest-mode): hides personal rows, smart home, and the household agenda
+  // while leaving profiles and existing guest stays (/api/guest, stayView) untouched.
+  var GUEST_KEY = "tvhome.guestmode";   // kept on the TV, so a restart never paints private rows first
+  var GUEST_MODE = { enabled: false, apps: [], updated_at: 0 };
+  try {
+    var keptGuest = JSON.parse(localStorage.getItem(GUEST_KEY) || "null");
+    if (keptGuest && keptGuest.enabled === true) GUEST_MODE = { enabled: true, apps: Array.isArray(keptGuest.apps) ? keptGuest.apps : [], updated_at: +keptGuest.updated_at || 0 };
+  } catch (e) {}
+  function guestModeOn() { return !!(GUEST_MODE && GUEST_MODE.enabled); }
+  function guestModeSync() {
+    if (OFFLINE || MOCK || PREVIEW) return Promise.resolve();
+    return api("GET", "/api/guest-mode").then(function (j) {
+      if (!j || typeof j.enabled !== "boolean") return;
+      var next = { enabled: j.enabled, apps: Array.isArray(j.apps) ? j.apps : [], updated_at: +j.updated_at || 0 };
+      var changed = next.enabled !== GUEST_MODE.enabled || JSON.stringify(next.apps) !== JSON.stringify(GUEST_MODE.apps);
+      GUEST_MODE = next;
+      try { localStorage.setItem(GUEST_KEY, JSON.stringify(next)); } catch (e) {}
+      document.documentElement.classList.toggle("guest-mode-on", GUEST_MODE.enabled);
+      if (changed && typeof CouchDesign !== "undefined" && CouchDesign.dataChanged) {
+        CouchDesign.dataChanged("shows", GUEST_MODE.enabled ? [who, []] : null);
+        CouchDesign.dataChanged("agenda", GUEST_MODE.enabled ? [] : null);
+      }
+      if (GUEST_MODE.enabled && zone === "smart" && window.smartHome) closeSmart();
+    }, function () {});
   }
   function guestSync() {
     if (!AH || OFFLINE || MOCK || PREVIEW) return Promise.resolve();
@@ -12118,13 +13095,14 @@
       document.documentElement.classList.remove("native-aerial");
       if (!document.hidden) startVideo();
     }, back: function () { if (window.CouchAsk && window.CouchAsk.back && window.CouchAsk.back()) return; if (typeof CouchShare !== "undefined" && CouchShare.close()) return; if (typeof CouchDesign !== "undefined" && CouchDesign.back && CouchDesign.back()) return; if (idleAmbientActive) { setIdleAmbient(false); resetSmartIdle(); return; } if (idlePhotoInput(null)) return; goHome(); resetIdlePhoto(); resetSmartIdle(); },
-    home: function () { forgetFocus(); updFront(); if (zone === "welcome") return;   // the first-run welcome stays until it is answered
+    home: function () { forgetFocus(); tuneStop(); dockLink = null; updFront(); if (zone === "welcome") return;   // the first-run welcome stays until it is answered
       if (zone === "makeit") { makeitClose(); return; }
-      clipWake(); if (idleAmbientActive) { setIdleAmbient(false); resetSmartIdle(); return; } if (idlePhotoInput(null)) return; if (zone === "settings") closeSettings(); else goHome(); refresh(); resetIdlePhoto(); resetSmartIdle(); },
+      clipWake(); if (idleAmbientActive) { setIdleAmbient(false); resetSmartIdle(); return; } if (idlePhotoInput(null)) return; if (zone === "musicpop") musicPopClose(); if (zone === "tune") tuneClose(); if (zone === "settings") closeSettings(); else goHome(); refresh(); resetIdlePhoto(); resetSmartIdle(); },
     // Home pressed in an app (FireWatch, MainActivity.onNewIntent): the home as it was left, the outline on what was
     // opened, not the first tile (that is Home pressed on the home itself, tv.home)
     fromApp: function () { updFront(); if (zone === "welcome" || zone === "makeit") return;
       clipWake(); if (idleAmbientActive) { setIdleAmbient(false); resetSmartIdle(); }
+      if (zone === "tune") tuneClose();
       if (zone === "settings") closeSettings();
       else if (zone !== "grid" && zone !== "shelf" && zone !== "live" && zone !== "people" && zone !== "quick" && zone !== "np") goHome();
       paintFocus(); refresh(); resetIdlePhoto(); resetSmartIdle(); },
@@ -12148,7 +13126,7 @@
     resume: function () { var front = PAGE_PAUSED; PAGE_PAUSED = false; clock(); designVideo("away", false); toggleScreenOff(false); setIdleAmbient(false); resetSmartIdle(); okReset(); refresh(); if (!OFFLINE) refreshQuick(); refreshWeather(); startVideo(); clipWake(); sceneVideos(true); refreshMusic(); refreshCards(true); if (window.AmbientWeather) window.AmbientWeather.resume(); resetIdlePhoto(); kwArtAgain(); if (front) { updFront(); makeitSchedule(MAKEIT_CALM); } setupDesign(); if (front) inboxAsk("front"); },
     // an app is in front: the video background stops until the home is back
     // (and a design's video background lets go of the TV's decoder, which the app may need)
-    pause: function () { if (zone === "makeit") makeitClose(); saveFocusNow(); PAGE_PAUSED = true; pauseVideo(); designVideo("away", true); inboxAway(); },
+    pause: function () { if (zone === "inputs") closeInputMenu(); if (zone === "makeit") makeitClose(); tuneStop(); tuneClose(); saveFocusNow(); PAGE_PAUSED = true; musicPopClose(); pauseVideo(); designVideo("away", true); inboxAway(); },
     scene: function (pick) { return phoneScene(pick); },
     // the launcher's file picker has copied the chosen photos into its own storage (Home settings)
     photosAdded: function (names) { photosAdded(names); },
@@ -13038,7 +14016,7 @@
     if (designOn) CouchDesign.start(CFG.design, {
       // a design's video background keeps its still picture with Lighter home or in power save
       videoEnv: function () { var ps = false; try { ps = !!(TV && TV.powerSave && TV.powerSave()); } catch (e) {} return { lighter: LIGHTER, powerSave: ps }; },
-      clock: function () { glassShown = ""; clock(); },
+      clock: function () { glassShown = ""; clock(); musicPopNewPhoto(); },
       apps: function () { renderGrid(); },
       clock24: function () { return CLOCK24; },
       night: NIGHT,
@@ -13047,6 +14025,7 @@
       get phoneLink() { return phoneLinkKnown() ? function () { return phoneLinkFn()().then(function (j) { return j && j.url; }); } : null; },
       // widget mode: whether the home itself has the remote (no menu, settings or pop up open)
       free: function () { return !screenOffActive && !idleAmbientActive && !kidsOn() && !expanded && !lift && ["grid", "shelf", "live", "np", "people", "quick"].indexOf(zone) >= 0; },
+      menu: function () { return !!TUNE; },
       // what the widgets show: only what this TV already has
       data: function () {
         return { weather: WX_SHOW ? data.weather : null, wxOff: !WX_SHOW, place: { name: String((WXCFG && WXCFG.place) || "").split(",")[0], lat: WXCFG && WXCFG.lat, lon: WXCFG && WXCFG.lon },
@@ -13177,10 +14156,10 @@
       buildScenes();
       // ?scene=fog starts on that scene, for previews (?scene=own: the first of the household's
       // photos; ?scene=<id>: one of your own scenes)
-      var first = (Q.match(/[?&]scene=([a-z0-9]+)/) || [])[1];
+      var first = (Q.match(/[?&]scene=([a-z0-9-]+)/) || [])[1];
       if (!first && SUN_SYNC) first = sunTargetScene();
       showScene(Math.max(0, SCENES.map(function (s) { return s.own ? "own" : s.id; }).indexOf(first)));
-      if (SCENES.length > 1) setInterval(nextScene, SCENE_MS);
+      sceneTurns();
       // the clock font must be in before the glass is measured
       if (document.fonts) document.fonts.load("300 10px Antonio").then(function () { glassShown = ""; clock(); mood(true); });
     }
@@ -13224,6 +14203,7 @@
     renderQuick();
     if (!OFFLINE) refreshQuick();
     refreshMusic();
+    setTimeout(musicPopStart, 2500);   // the music pop-up (spotify.pop_up) ready before it is asked for, with no music yet
     setInterval(function () { if (!covered()) refreshMusic(); }, 5000);
     updateOledShift();
     setInterval(updateOledShift, 60000);
@@ -13234,7 +14214,7 @@
     setInterval(function () {
       if (!covered()) { if (!screenOffActive) renderQuick(); refreshBedtimeDim(); }
       if (!OFFLINE && !covered() && bedroomMode !== "off" && !sleepSaving) {
-        readSleep().then(function () { if (active()) renderQuick(); });
+        readSleep().then(function (changed) { if (changed && active()) renderQuick(); });
       }
     }, 30000);
     // LG: the weekly Developer Mode extend. It asks on screen and stays until answered (this TV's
@@ -13256,6 +14236,7 @@
       return api("POST", "/api/who", { who: who });
     }).catch(function () {});
     hello.then(refresh).then(function () { mark("home-painted-live"); updTell(); updAsk(); homeAsk(); });
+    tuneAgain();
     resetIdlePhoto();
   }
 

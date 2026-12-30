@@ -8,6 +8,7 @@ Secrets never go in here. They are environment variables (see env.example).
 """
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -69,11 +70,11 @@ if PAIRING_KEY and not re.fullmatch(r"[A-Za-z0-9_-]{12,128}", PAIRING_KEY):
 CLIENT_NAME = CONFIG.get("client_name", "Couch TV bridge")
 
 # Languages accepted by the TV home and its settings (tv-home/web/i18n.js).
-LANGUAGES = ("en", "es", "es-MX", "it", "de", "tr", "fr", "sr-Latn-RS", "nl", "he", "cs", "pl", "pt", "ar", "ro", "zh-CN")
+LANGUAGES = ("en", "es", "es-MX", "it", "de", "tr", "fr", "sr-Latn-RS", "nl", "he", "cs", "pl", "pt", "ar", "ro", "bg", "zh-CN")
 # Where shows stream (JustWatch) and what the prompts call the country: "country" in config.json.
 # Without it: the country of the home's language, where it has one of its own (Italian: IT,
 # German: DE, Turkish: TR, Serbian: RS, Dutch: BE, Hebrew: IL, Czech: CZ, Polish: PL, Brazilian Portuguese: BR, Arabic: SA, Romanian: RO, Simplified Chinese: CN), else AU.
-_LANGUAGE_COUNTRY = {"it": "IT", "de": "DE", "tr": "TR", "sr-Latn-RS": "RS", "nl": "BE", "he": "IL", "cs": "CZ", "pl": "PL", "pt": "BR", "ar": "SA", "ro": "RO", "zh-CN": "CN"}
+_LANGUAGE_COUNTRY = {"it": "IT", "de": "DE", "tr": "TR", "sr-Latn-RS": "RS", "nl": "BE", "he": "IL", "cs": "CZ", "pl": "PL", "pt": "BR", "ar": "SA", "ro": "RO", "bg": "BG", "zh-CN": "CN"}
 _language = CONFIG["home"].get("language") if isinstance(CONFIG.get("home"), dict) else None
 COUNTRY = str(CONFIG.get("country") or _LANGUAGE_COUNTRY.get(str(_language)) or "AU").upper()
 _COUNTRY_NAMES = {
@@ -200,7 +201,9 @@ def person_name(pid):
 
 
 # ---------- the home's look ----------
-SCENE_IDS = ["night", "golden", "water", "fog", "dawn"]
+SCENE_IDS = ["night", "golden", "water", "fog", "dawn"]   # these take turns when home.scenes is left out
+# also built in, off until picked (home.scenes, or Home settings on the TV)
+MORE_SCENE_IDS = ["w-aurora", "w-dunes", "w-palms", "w-pines", "w-lavender", "w-coast"]
 DOCK_LIMIT = 10   # apps in the dock before Settings and More apps; 10 fills a 1080p screen
 
 
@@ -308,12 +311,14 @@ def _my_scenes(items):
         c = m.get("clock") if isinstance(m.get("clock"), dict) else {}
         clock = {"x": c.get("x") if c.get("x") in ("left", "centre", "right") else "centre",
                  "font": "inter" if c.get("font") == "inter" else "antonio"}
-        for key, lo, hi in (("y", 0.12, 0.6), ("size", 0.2, 0.45), ("weight", 100, 900)):
+        for key, lo, hi in (("y", 0.07, 0.6), ("size", 0.2, 0.45), ("weight", 100, 900)):
             v = _share(c.get(key), lo, hi)
             if v is not None:
                 clock[key] = v
         item = {"id": m["id"], "clock": clock, "date": "below" if m.get("date") == "below" else "above",
                 "text": "dark" if m.get("text") == "dark" else "light", "cutout": m.get("cutout") is True}
+        if m.get("date_align") == "centre":   # the date line centred over a left or right clock
+            item["date_align"] = "centre"
         if m.get("video") is True:   # backgrounds/mine/scene-<id>.mp4 loops over the photo
             item["video"] = True
         if m.get("when") in ("dawn", "day", "dusk", "night"):   # Follow the sun shows it then (app.js)
@@ -449,7 +454,7 @@ ICON_SETS = ("builtin", "line", "solid", "duotone", "tile", "glass", "playful", 
 def _home(h):
     h = h if isinstance(h, dict) else {}
     mine = _my_scenes(h.get("my_scenes"))
-    ids = SCENE_IDS + [m["id"] for m in mine]
+    ids = SCENE_IDS + MORE_SCENE_IDS + [m["id"] for m in mine]
     scenes = [s for s in dict.fromkeys(h.get("scenes") or []) if s in ids] if isinstance(h.get("scenes"), list) else []
     hide = h.get("hide_packages") if isinstance(h.get("hide_packages"), list) else []
     out = {
@@ -598,6 +603,9 @@ def _home(h):
     # where the remote starts on Home: people (default, as before), keep_watching or apps (#211)
     if h.get("start_focus") in ("people", "apps", "keep_watching"):
         out["start_focus"] = h["start_focus"]
+    # where Up and Down land between the dock and the cards above it: nearest (default, as before), smart or row
+    if h.get("focus_return") in ("nearest", "smart", "row"):
+        out["focus_return"] = h["focus_return"]
     if h.get("glass_focus") in ("colour", "glass"):   # glass app icons: the focused app (#32)
         out["glass_focus"] = h["glass_focus"]
     vid = h.get("video_url")
@@ -939,6 +947,55 @@ def spotify_seek(v):
     return v if isinstance(v, int) and not isinstance(v, bool) and v in SPOTIFY_SEEK_STEPS else None
 
 
+# The music pop-up and its card (spotify.pop_up): the same one rule for config.json and server.clean_settings.
+# music-pop.js holds the defaults of `pop`, so a choice that is missing or not known is left out here.
+SPOTIFY_CARD_BUTTONS = ("previous", "play_pause", "next")
+SPOTIFY_CARD_WIDTHS = ("wide", "slim")
+SPOTIFY_POP_CHOICES = {
+    "style": ("glass", "solid", "cover", "minimal"),
+    "layout": ("wide", "tall", "compact"),
+    "size": ("s", "m", "l"),
+    "position": ("center", "bottom", "left", "right"),
+    "border_color": ("soft", "white", "cover", "orange"),
+    "animation": ("grow", "fade", "slide", "none"),
+    "speed": ("fast", "vfast", "relaxed"),
+    "title_scroll": ("same", "pingpong", "continuous", "off"),
+}
+SPOTIFY_POP_NUMBERS = {"dim": (0, 85), "border_width": (1, 8), "radius": (0, 70)}
+SPOTIFY_POP_SWITCHES = ("border", "cover", "app", "artist", "progress", "up_next", "auto_open")
+SPOTIFY_POP_LISTS = {
+    "buttons": ("previous", "play_pause", "next", "rewind", "fast_forward"),
+    "small_buttons": ("shuffle", "repeat", "open_app", "music_sleep", "audio_output"),
+}
+
+
+def spotify_buttons(v, allowed):
+    """The known names in v, in v's order, each once. An empty list means no buttons; None when v is not a list
+    or holds nothing known."""
+    if not isinstance(v, list):
+        return None
+    out = list(dict.fromkeys(b for b in v if isinstance(b, str) and b in allowed))
+    return out if out or not v else None
+
+
+def spotify_pop(raw):
+    """The known choices in a `pop` object, checked as MusicPop.norm does; everything else is left out."""
+    if not isinstance(raw, dict):
+        return {}
+    out = {k: raw[k] for k, allowed in SPOTIFY_POP_CHOICES.items() if raw.get(k) in allowed}
+    for k, (low, high) in SPOTIFY_POP_NUMBERS.items():
+        v = raw.get(k)
+        # isfinite() raises on a huge int, so only floats are asked
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and (isinstance(v, int) or math.isfinite(v)):
+            out[k] = round(max(low, min(high, v)))
+    out.update({k: raw[k] for k in SPOTIFY_POP_SWITCHES if isinstance(raw.get(k), bool)})
+    for k, allowed in SPOTIFY_POP_LISTS.items():
+        v = spotify_buttons(raw.get(k), allowed)
+        if v is not None:
+            out[k] = v
+    return out
+
+
 def _spotify(raw):
     """Configuration for Spotify local media session integration."""
     defaults = {
@@ -960,7 +1017,13 @@ def _spotify(raw):
         "show_sleep_timer": True,
         "show_audio_output": True,
         "separate_row": True,
+        "wide_card": False,
         "sync_theme_colors": False,
+        "pop_up": False,
+        "card_buttons": [],
+        "card_width": "wide",
+        "card_hold": True,
+        "pop": {},
     }
     if not isinstance(raw, dict):
         return dict(defaults)
@@ -988,7 +1051,14 @@ def _spotify(raw):
     out["show_sleep_timer"] = bool(raw.get("show_sleep_timer", True))
     out["show_audio_output"] = bool(raw.get("show_audio_output", True))
     out["separate_row"] = bool(raw.get("separate_row", True))
+    out["wide_card"] = bool(raw.get("wide_card", False))
     out["sync_theme_colors"] = bool(raw.get("sync_theme_colors", False))
+    out["pop_up"] = raw.get("pop_up") is True
+    out["card_buttons"] = spotify_buttons(raw.get("card_buttons"), SPOTIFY_CARD_BUTTONS) or []
+    width = raw.get("card_width")
+    out["card_width"] = width if width in SPOTIFY_CARD_WIDTHS else "wide"
+    out["card_hold"] = raw.get("card_hold") is not False
+    out["pop"] = spotify_pop(raw.get("pop"))
     return out
 
 
@@ -1010,6 +1080,7 @@ def public(tv_id=None):
     # home.loop is read afresh: make-loop.sh may have run since the bridge started
     return {"people": kids.attach(PEOPLE), "weather": WEATHER, "home": dict(HOME, loop=loop_files(LOOP_DIR)),
             "tvs": [dict({"id": t["id"], "name": t["name"], "quick": quick_for(t),
+                          "bridge_inputs": (t.get("kind") or "android") == "android",
                           "extend_devmode": t.get("extend_devmode", True) is not False,
                           "picture_modes": [m["name"] for m in picture_modes(t.get("picture"))]},
                          # input tiles for this TV only (its own HDMI devices); else home.inputs

@@ -78,6 +78,8 @@ class MainActivity : Activity() {
             field = value
             if (!value) wakeFrame = null
         }
+    private var pageDrawn = false   // the page is on screen, its last pictures may still be loading (pageReady waits for those)
+    private var webTurn = 0         // which showWeb a slow page's timer belongs to
     private var loadFailed = false
     private var probing = false
     private var offline = false   // showing the saved copy because the computer is off
@@ -111,6 +113,74 @@ class MainActivity : Activity() {
         val cfg = base.getSharedPreferences("home", MODE_PRIVATE).getString("config", null) ?: return 0
         JSONObject(cfg).optJSONObject("home")?.optInt("render_height", 0) ?: 0
     }.getOrDefault(0)
+
+    private fun lighterOn(base: Context): Boolean = runCatching {
+        val cfg = base.getSharedPreferences("home", MODE_PRIVATE).getString("config", null) ?: return false
+        JSONObject(cfg).optJSONObject("home")?.optBoolean("lighter", false) ?: false
+    }.getOrDefault(false)
+
+    private var frameRateChecked = false
+    private var frameRateRunning = false
+    private var frameRateLastNanos = 0L
+    private val frameRateSamples = ArrayList<Double>(FrameRateAdvisor.MIN_SAMPLES)
+    private val frameRateCallback = object : android.view.Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!frameRateRunning || !resumed) return
+            if (frameRateLastNanos != 0L) {
+                val ms = (frameTimeNanos - frameRateLastNanos) / 1_000_000.0
+                if (ms > 0.0 && ms.isFinite()) frameRateSamples.add(ms)
+            }
+            frameRateLastNanos = frameTimeNanos
+            if (frameRateSamples.size >= FrameRateAdvisor.MIN_SAMPLES) {
+                frameRateRunning = false
+                frameRateChecked = true
+                val displayHeight = resources.displayMetrics.heightPixels
+                val rec = FrameRateAdvisor.evaluate(frameRateSamples, displayHeight, renderHeight(this@MainActivity))
+                if (rec.slow && rec.suggestLighterHome) {
+                    prefs.edit().putBoolean(PREF_SLOW_HOME_TIP_SHOWN, true).apply()
+                    android.widget.Toast.makeText(
+                        this@MainActivity,
+                        getString(R.string.slow_home_tip),
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+                return
+            }
+            android.view.Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+    private val frameRateStartRunnable = Runnable {
+        if (!resumed || frameRateChecked || frameRateRunning) return@Runnable
+        if (prefs.getBoolean(PREF_SLOW_HOME_TIP_SHOWN, false)) {
+            frameRateChecked = true
+            return@Runnable
+        }
+        // Nothing to suggest with Lighter home on, and a 24 or 30 Hz picture would always look slow.
+        @Suppress("DEPRECATION")
+        val refresh = windowManager.defaultDisplay.refreshRate
+        if (lighterOn(this) || refresh < FrameRateAdvisor.MIN_REFRESH_HZ) return@Runnable
+        frameRateRunning = true
+        frameRateLastNanos = 0L
+        frameRateSamples.clear()
+        android.view.Choreographer.getInstance().postFrameCallback(frameRateCallback)
+    }
+
+    private fun startFrameRateCheck() {
+        if (frameRateChecked || frameRateRunning) return
+        if (prefs.getBoolean(PREF_SLOW_HOME_TIP_SHOWN, false)) {
+            frameRateChecked = true
+            return
+        }
+        main.removeCallbacks(frameRateStartRunnable)
+        main.postDelayed(frameRateStartRunnable, FrameRateAdvisor.SETTLE_DELAY_MS)
+    }
+
+    private fun stopFrameRateCheck() {
+        main.removeCallbacks(frameRateStartRunnable)
+        if (!frameRateRunning) return
+        frameRateRunning = false
+        android.view.Choreographer.getInstance().removeFrameCallback(frameRateCallback)
+    }
 
     override fun attachBaseContext(base: Context) {
         val h = renderHeight(base)
@@ -159,6 +229,7 @@ class MainActivity : Activity() {
             root.pivotX = 0f; root.pivotY = 0f; root.scaleX = k; root.scaleY = k
             root.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         } else setContentView(root)
+        showStartBar()
         hideSystemBars()
         // smart home (app.couchtv.ha): a new or removed doorbell restarts its watch; a phone that signed
         // in or saved (HaPhone.kt) makes the page read what is set up again, at once
@@ -271,6 +342,7 @@ class MainActivity : Activity() {
             channelOpened = null
             if (android.os.SystemClock.elapsedRealtime() - at < CHANNEL_RETRY_MS) start(i)
         }
+        startFrameRateCheck()
         // Whatever copy is showing was told to pause (onPause): tell it the home is back. Option B's
         // saved copy (offline, the computer away) took the connect() branch below without a resume,
         // which left the page's own pause flag set and its clock stopped for good.
@@ -311,17 +383,22 @@ class MainActivity : Activity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-            appCache = null
-            if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-                web?.clearCache(false)
-            }
-        }
+        // The app list stays: it is small, and reading it again on the way back held the page for seconds (see warmApps).
+        // The tiles' pictures are what takes room, and both kinds are kept on disk too.
+        if (resumed || !memoryIsShort(level)) return
+        banners.clear(); icons.clear()
+        web?.clearCache(false)
     }
+
+    override fun onStart() { super.onStart(); stopped = false }
+
+    override fun onStop() { super.onStop(); stopped = true; layLeft() }
 
     override fun onPause() {
         super.onPause()
         resumed = false
+        stopFrameRateCheck()
+        copyLeft()
         aerialLayer?.setResumed(false)
         WakeReturn.oursPaused(this)
         wakeFrame = null
@@ -522,6 +599,7 @@ class MainActivity : Activity() {
             if (it.isEmpty()) e.remove("pairing_key") else e.putString("pairing_key", it)
         }
         e.apply()
+        choicesSaved()
         HomeAssistant.readExtras(this, i)   // smart home ("ha_b64"), kept apart from the page's settings
         TwitchKey.readExtras(this, i)       // Live now's Twitch app key ("twitch_b64"), kept apart too
         AccountLink.readExtras(this, i)     // Couch TV Setup: "account_link" and "design_code", kept apart too
@@ -669,8 +747,17 @@ class MainActivity : Activity() {
         if (!key.isNullOrEmpty()) q.add("key=$key")
         val qs = if (q.isEmpty()) "" else "?" + q.joinToString("&")
         w.loadUrl("$base/tv/$qs")
-        // Never a blank screen: if the page is slow, show the app grid until it arrives.
-        main.postDelayed({ if (!pageReady) showFallback() }, SLOW_MS)
+        // A TV that has just started can take many seconds to draw its first page. The plain app grid used to come up
+        // after 2.5 s, also over a home that was already drawn and only waiting for its last pictures. Now a page that
+        // is on screen is left alone; one that is still not there after SLOW_MS makes way for the home's own saved
+        // copy, and the bridge is tried again from there. The grid is only for a home with no copy at all.
+        pageDrawn = false
+        val turn = ++webTurn
+        main.postDelayed({ if (turn == webTurn && !pageReady && !pageDrawn && !loadFailed && !offline && fallback == null) showStarting() }, STARTING_MS)
+        main.postDelayed({
+            if (turn != webTurn || pageReady || pageDrawn || loadFailed || offline) return@postDelayed
+            if (hasOffline()) { showOffline(); later(OFFLINE_RETRY_MS) } else showFallback()
+        }, SLOW_MS)
     }
 
     /**
@@ -772,9 +859,18 @@ class MainActivity : Activity() {
         addJavascriptInterface(MatterPage(this@MainActivity, this), "TVMATTER")   // Matter devices, see MatterPage.kt
         addJavascriptInterface(Updater.Page(this@MainActivity, this), "TVUP")   // updates from GitHub releases, see Updater.kt
         webViewClient = object : WebViewClient() {
+            override fun onPageCommitVisible(view: WebView, url: String) {
+                if (loadFailed || !url.startsWith("http")) return
+                pageDrawn = true
+                removeStarting()
+                removeFallback()
+                view.visibility = View.VISIBLE
+            }
+
             override fun onPageFinished(view: WebView, url: String) {
                 if (!loadFailed && url.startsWith("http")) {
                     pageReady = true
+                    removeStarting()
                     if (!resumed && (view as? HomeWebView)?.aerials == true) js("window.couchAway && couchAway(true)")   // loaded behind an app, the clips on (away.js)
                     removeFallback()
                     view.visibility = View.VISIBLE
@@ -920,12 +1016,14 @@ class MainActivity : Activity() {
         try {
             val m = JSONObject(fetchText("$base/tv/manifest.json"))
             val version = m.getString("version")
-            if (version == prefs.getString("offline_version", null) && hasSynced()) return
+            // looked at again after an app update too: the copy leans on the pictures built into the app (inApp)
+            if (version == prefs.getString("offline_version", null) && prefs.getInt("offline_app", 0) == BuildConfig.VERSION_CODE && hasSynced()) return
             val tmp = java.io.File(filesDir, "offline/new").apply { deleteRecursively(); mkdirs() }
             val files = m.getJSONArray("files")
             for (i in 0 until files.length()) {
                 val rel = files.getJSONObject(i).getString("path")
                 if (rel.contains("..")) continue
+                if (inApp(rel, files.getJSONObject(i).optLong("size", -1L))) continue
                 val out = java.io.File(tmp, rel).apply { parentFile?.mkdirs() }
                 val c = URL("$base/tv/$rel").openConnection() as HttpURLConnection
                 c.connectTimeout = 3000
@@ -938,10 +1036,20 @@ class MainActivity : Activity() {
                 }
             }
             offlineDir.deleteRecursively()
-            if (tmp.renameTo(offlineDir)) prefs.edit().putString("offline_version", version).apply()
+            if (tmp.renameTo(offlineDir)) prefs.edit().putString("offline_version", version).putInt("offline_app", BuildConfig.VERSION_CODE).apply()
         } catch (e: Exception) {
             // try again the next time the live page loads
         }
+    }
+
+    /**
+     * A picture, clip or font of the bridge's home that this app already has inside it, the same name and size: not kept a
+     * second time (about 30 of the copy's 36 MB, and as much less to fetch each time the home changes). offlineFileRaw
+     * takes it from the app. Never for the page's own code and settings, which are always the bridge's.
+     */
+    private fun inApp(rel: String, size: Long): Boolean {
+        if (size <= 0 || rel.substringAfterLast('.', "").lowercase() !in setOf("jpg", "jpeg", "png", "webp", "mp4", "woff2")) return false
+        return try { assets.open("$BUNDLED/$rel").use { it.available().toLong() == size } } catch (e: Exception) { false }
     }
 
     private fun fetchText(url: String): String {
@@ -986,7 +1094,8 @@ class MainActivity : Activity() {
             }
         }
         val f = java.io.File(offlineDir, rel)
-        if (!f.isFile) return notFound()
+        // not in the copy: a picture the app has itself (inApp)
+        if (!f.isFile) return if (text) notFound() else try { WebResourceResponse(type, null, assets.open("$BUNDLED/$rel")) } catch (e: Exception) { notFound() }
         return WebResourceResponse(type, if (text) "utf-8" else null, f.inputStream())
     }
 
@@ -1434,7 +1543,12 @@ class MainActivity : Activity() {
                 }
             }
             val view = Intent(Intent.ACTION_VIEW, uri)
-            if (packageManager.resolveActivity(view, 0) != null) return start(view)
+            val handler = packageManager.resolveActivity(view, 0)
+            // Fire OS: only Amazon's Live TV answers the passthrough link, and it opens its channel
+            // settings (the scan) instead of the HDMI port. Say no, so the page asks the bridge, which
+            // presses the TV's HDMI key over ADB (bridge/agentic.py, fire_hdmi_key).
+            if (handler?.activityInfo?.packageName == FIRE_LIVE_TV) return false
+            if (handler != null) return start(view)
             return inputsIntent()?.let { start(it) } ?: false
         }
 
@@ -1467,6 +1581,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun keep(key: String, value: String) {
             getSharedPreferences("page", MODE_PRIVATE).edit().putString(key, value).apply()
+            if (key == "tvhome.order.tv") choicesSaved()
         }
 
         @JavascriptInterface
@@ -1588,6 +1703,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun spotifyState(): String {
             val listener = SpotifyMediaListener.instance
+            listener?.lookAgain()
             return listener?.currentStateJson()?.toString() ?: JSONObject().apply {
                 put("available", false)
                 put("package", JSONObject.NULL)
@@ -2003,10 +2119,8 @@ class MainActivity : Activity() {
 
     private fun appList(): List<Pair<ResolveInfo, String>> = appCache ?: synchronized(this) { appCache ?: buildAppList().also { appCache = it } }
 
-    /** Reads the installed apps and their labels: slow (30 apps on a Fire TV take a while), so never on the page's thread while a copy exists. */
-    private fun buildAppList(): List<Pair<ResolveInfo, String>> = run {
-            val q = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
-            // Some apps declare only LAUNCHER: add the Fire TV defaults and the user's explicit choices.
+    /** Some apps declare only LAUNCHER: add the Fire TV defaults and the user's explicit choices. */
+    private fun launcherOnlyApps(): Set<String> {
             val launcherPkgs = mutableSetOf("com.amazon.venezia", "com.audible.application.firetv")
             val savedOrder = runCatching {
                 val raw = getSharedPreferences("page", MODE_PRIVATE).getString("tvhome.order.tv", null)
@@ -2018,6 +2132,22 @@ class MainActivity : Activity() {
             listOfNotNull(savedOrder, shown).forEach { packages ->
                 for (i in 0 until packages.length()) packages.optString(i).takeIf { it.isNotEmpty() }?.let(launcherPkgs::add)
             }
+            return launcherPkgs
+    }
+
+    /** The choices the app list was read with. */
+    @Volatile private var listedChoices: Set<String>? = null
+
+    /** The app order or the settings were saved: read the apps again if an app was picked that the list was not read with. */
+    private fun choicesSaved() {
+        io.execute { if (appCache != null && launcherOnlyApps() != listedChoices) warmApps() }
+    }
+
+    /** Reads the installed apps and their labels: slow (30 apps on a Fire TV take a while), so never on the page's thread while a copy exists. */
+    private fun buildAppList(): List<Pair<ResolveInfo, String>> = run {
+            val q = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+            val launcherPkgs = launcherOnlyApps()
+            listedChoices = launcherPkgs
             val extra = launcherPkgs.flatMap {
                 packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(it), 0)
             }
@@ -2636,25 +2766,105 @@ class MainActivity : Activity() {
     // picture had a hole where the background was, with the app closing behind showing through it (Stremio's
     // grey launch screen and logo). Back in front, the page draws again under the copy, which then fades away.
     private var cover: android.widget.ImageView? = null
-    private fun coverWith(bmp: Bitmap) {
+    /** The progress bar over the black start (StartBar.kt), only while the app starts: it goes when the page shows the
+     *  home, when another screen takes its place, or after [START_BAR_MAX_MS] whatever happens. */
+    private var startBar: StartBar? = null
+    private fun showStartBar() {
+        val b = StartBar(this)
+        startBar = b
+        val dm = resources.displayMetrics
+        root.addView(b, FrameLayout.LayoutParams((dm.widthPixels * 0.24f).toInt(), (dm.heightPixels / 180).coerceAtLeast(3), android.view.Gravity.CENTER))
+        main.postDelayed({ if (startBar === b) dropStartBar() }, START_BAR_MAX_MS)
+        fun look() {
+            if (startBar !== b || isDestroyed) return
+            val w = web
+            if (w == null) { main.postDelayed({ look() }, 200); return }
+            w.evaluateJavascript(StartBar.HOW_FAR) { r ->
+                if (startBar !== b) return@evaluateJavascript
+                val n = r?.toIntOrNull() ?: 0
+                if (n >= 4) b.finish { if (startBar === b) dropStartBar() }
+                else { b.step(n); main.postDelayed({ look() }, 200) }
+            }
+        }
+        look()
+    }
+    private fun dropStartBar() { startBar?.let { root.removeView(it) }; startBar = null }
+    private fun coverWith(bmp: Bitmap, left: Boolean = false) {
         uncover(now = true)
+        coverLeft = left
         val v = android.widget.ImageView(this).apply {
             setImageBitmap(bmp); scaleType = android.widget.ImageView.ScaleType.FIT_XY
             isFocusable = false; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         root.addView(v, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         cover = v
-        main.postDelayed({ if (resumed && cover === v) uncover() }, 2500)   // no app came in front after all
+        if (!left) main.postDelayed({ if (resumed && cover === v) uncover() }, 2500)   // no app came in front after all
     }
+    /**
+     * The same for a home without the aerial clips (those make their own copy as an app opens, with the clip's frame in
+     * it): a picture of the home as it is left, laid over the page once it is out of sight. Without it the plain
+     * ground showed on the way back from an app until the page had drawn again (a dark green before 0.13.39, black since).
+     */
+    private var stopped = false
+    private var left: Bitmap? = null
+    private var leaving = 0
+    private fun copyLeft() {
+        left = null
+        val turn = ++leaving
+        val v = window.decorView
+        if (Build.VERSION.SDK_INT < 26 || aerialFolder() != null || !pageReady || cover != null || v.width <= 0 || v.height <= 0) return
+        val mi = android.app.ActivityManager.MemoryInfo()
+        runCatching { getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(mi) }
+        val low = mi.totalMem in 1..2_200_000_000L   // a 1 or 2 GB TV: 960 wide in 16 bit, 1 MB
+        val wide = minOf(if (low) 960 else 1280, v.width)
+        runCatching {
+            val b = Bitmap.createBitmap(wide, wide * v.height / v.width, if (low) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888)
+            android.view.PixelCopy.request(window, b, { res ->
+                if (res == android.view.PixelCopy.SUCCESS && turn == leaving && !resumed) { left = b; if (stopped) layLeft() } else b.recycle()
+            }, main)
+        }
+    }
+    /** Not when the screen went off: hours later the picture's clock would be wrong. */
+    private fun layLeft() {
+        val b = left ?: return
+        left = null
+        if (cover != null || getSystemService(android.os.PowerManager::class.java)?.isInteractive == false) return
+        coverWith(b, left = true)
+    }
+    private var coverLeft = false   // the cover is that picture, not the aerial clips' copy
+    private var shownTurn = 0
+    /** Back in front with that picture up: it goes once the page has its photos and has drawn, at most [COVER_MAX_MS]. */
+    private fun uncoverWhenShown(v: View) {
+        val turn = ++shownTurn
+        val until = android.os.SystemClock.elapsedRealtime() + COVER_MAX_MS
+        main.postDelayed({ if (turn == shownTurn && resumed && cover === v) uncover() }, COVER_MAX_MS)
+        fun look() {
+            if (turn != shownTurn || !resumed || cover !== v) return
+            val again = { if (android.os.SystemClock.elapsedRealtime() < until) main.postDelayed({ look() }, 60) }
+            val w = web
+            if (w == null || !pageReady) { again(); return }
+            w.evaluateJavascript(pageShown(turn)) { r ->
+                if (turn != shownTurn || !resumed || web !== w) return@evaluateJavascript
+                if (r != "1") { again(); return@evaluateJavascript }
+                w.postVisualStateCallback(turn.toLong(), object : WebView.VisualStateCallback() {
+                    override fun onComplete(id: Long) { main.postDelayed({ if (turn == shownTurn && resumed && cover === v) uncover() }, 50) }
+                })
+            }
+        }
+        look()
+    }
+
     private fun uncover(now: Boolean = false) {
         val v = cover ?: return
         cover = null
+        coverLeft = false
         if (now) { root.removeView(v); return }
         v.animate().alpha(0f).setDuration(220).withEndAction { root.removeView(v) }.start()
     }
     /** Back in front: the copy goes once the page has drawn under it. */
     private fun uncoverWhenDrawn() {
         val v = cover ?: return
+        if (coverLeft) { uncoverWhenShown(v); return }
         val w = web ?: run { uncover(); return }
         try {
             w.postVisualStateCallback(1L, object : WebView.VisualStateCallback() {
@@ -2826,7 +3036,20 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- never stuck: the native grid
 
+    /** A line on the plain ground while the first page is on its way, so a slow start does not look like a TV that is off. */
+    private var starting: View? = null
+    private fun showStarting() {
+        if (starting != null) return
+        dropStartBar()
+        val v = TextView(this).apply { text = "Starting Couch TV"; setTextColor(CREAM_2); textSize = 20f; gravity = android.view.Gravity.CENTER; isFocusable = false }
+        root.addView(v, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        starting = v
+    }
+    private fun removeStarting() { starting?.let { root.removeView(it) }; starting = null }
+
     private fun showFallback() {
+        removeStarting()
+        dropStartBar()
         if (fallback != null) return
         val dp = resources.displayMetrics.density
         fun px(v: Int) = (v * dp).toInt()
@@ -2930,12 +3153,22 @@ class MainActivity : Activity() {
         const val EXTRA_ANIMATED = "couchtv.animated"
         /** The widest a Keep watching picture reaches the page (artShrunk): the widest card draws it about 520 px. */
         private const val ART_MAX_W = 640
+        private const val PREF_SLOW_HOME_TIP_SHOWN = "slow_home_tip_shown"
         @Volatile private var shown:java.lang.ref.WeakReference<MainActivity>? = null
         /** The phone's Home settings page with no computer (option A), started once for the app's life. */
         @Volatile private var phone: PhoneServer? = null
 
         /** The port of the phone's Home settings page server while it runs (it serves /ha too), else null. */
         fun phonePagePort(): Int? = phone?.takeIf { it.isAlive }?.listeningPort?.takeIf { it > 0 }
+
+        /**
+         * Does this onTrimMemory level say the TV is short of memory? TRIM_MEMORY_UI_HIDDEN (20) does not: it only says
+         * the home went out of sight, on every app opened. RUNNING_LOW (10) and RUNNING_CRITICAL (15) do, though their
+         * numbers are lower: they are for a process Android keeps running, as it does while a service of ours is bound.
+         */
+        @Suppress("DEPRECATION")
+        internal fun memoryIsShort(level: Int): Boolean =
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
 
         /** True while the home is resumed (in front). FireWatch checks this after a move to front on Android 10 (issue #202). */
         fun isInFront(): Boolean = shown?.get()?.resumed == true
@@ -2986,12 +3219,15 @@ class MainActivity : Activity() {
             "com.cvte.intent.ACTION_TIF_PLAYER"             // CVTE's input player, on the last input (#320)
         )
         private const val CVTE_TIF_LAUNCHER = "com.cvte.tiflauncher"
+        /** Amazon's Live TV app, the only handler of the passthrough link on Fire OS (openInput). */
+        private const val FIRE_LIVE_TV = "com.amazon.tv.livetv"
         private const val MAX_PHOTOS = 50   // same as MAX_PHOTOS in tv-home/web/app.js and bridge/server.py
         private const val RETRY_MS = 15_000L
         private const val OFFLINE_RETRY_MS = 60_000L   // looking for the bridge while the saved copy shows
         private const val OFFLINE_HOST = "home.tvos.invalid"
         private const val BUNDLED = "www/tv"   // the built-in copy, in the app's assets
-        private const val SLOW_MS = 2_500L
+        private const val SLOW_MS = 15_000L
+        private const val STARTING_MS = 2_500L
         private const val NET_WAIT_MS = 15_000L   // at power-on, how long the first load waits for Wi-Fi
         private const val PICK_PHOTOS = 41
         private const val LISTEN = 43   // reminders: Android's speech screen
@@ -3005,6 +3241,18 @@ class MainActivity : Activity() {
         private const val AMBIENT_EARLY_MS = 4_000L   // a resume inside this long after a press is not the screensaver ending
         private const val MATCH_W = ViewGroup.LayoutParams.MATCH_PARENT
         private val MATCH = FrameLayout.LayoutParams(MATCH_W, MATCH_W)
+        /**
+         * 1 once the page can be looked at: its start cover gone, the scene showing done with its own fade in, and that
+         * scene's photos decoded again and drawn. Chromium lets decoded photos go while the home is out of sight, and on
+         * a TV with 2 GB (living room, 24 Dec 2026) the page was plain dark for 1.7 s until they were back.
+         */
+        private fun pageShown(turn: Int) = "(function(){var d=document,w=window,c=d.documentElement.classList;if(c.contains('home-wait'))return 0;c.remove('home-in');" +
+            "var s=d.querySelector('#scenes .scene.on');if(s&&+getComputedStyle(s).opacity<0.98)return 0;" +
+            "var k=w.__cover;if(!k||k.t!==$turn){k=w.__cover={t:$turn,ok:0};var a=s?[].slice.call(s.querySelectorAll('img')):[];" +
+            "Promise.all(a.map(function(i){return i.getAttribute('src')&&i.decode?i.decode().then(null,function(){}):0}))" +
+            ".then(function(){requestAnimationFrame(function(){requestAnimationFrame(function(){k.ok=1})})})}return k.ok})()"
+        private const val START_BAR_MAX_MS = 20_000L
+        private const val COVER_MAX_MS = 9_000L   // past the page's own 6 s start limit (home-in.js)
         private val GROUND = Color.parseColor("#000000")
         private val FLAP = Color.parseColor("#131614")
         private val CREAM = Color.parseColor("#F2EAD8")

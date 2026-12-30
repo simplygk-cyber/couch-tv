@@ -71,15 +71,16 @@
     out.sort(function (a, b) { return (b.at || 0) - (a.at || 0) || a.i - b.i; });
     return out.slice(0, max).map(function (x) { return { title: x.title, at: x.at }; });
   }
-  // "12 min", "3 h", "Yesterday": how long ago, plain
+  // "12 min ago", "3 h ago", "Yesterday", "2 days ago": how long ago, plain; after a day it goes by the date
   function ago(at, now) {
     if (!at) return "";
-    var m = Math.round(((now || Date.now()) - at) / MIN);
+    now = now || Date.now();
+    var m = Math.round((now - at) / MIN);
     if (m < 1) return "Just now";
     if (m < 60) return m + " min ago";
     var h = Math.round(m / 60);
-    if (h < 24) return h + " h ago";
-    return h < 48 ? "Yesterday" : Math.round(h / 24) + " days ago";
+    var days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86400000);
+    return h < 24 || days < 1 ? h + " h ago" : days === 1 ? "Yesterday" : days + " days ago";
   }
 
   // ---------------- scores: ESPN's public scoreboards (free, no key, open to web pages) ----------------
@@ -261,11 +262,13 @@
     return out.length ? out : TICKERS_DEFAULT.slice();
   }
   function num(v) { return typeof v === "number" && isFinite(v) ? v : null; }
-  // "BHP GROUP FPO" reads as "BHP": the company, without the share class and Limited
+  // "BHP GROUP FPO" reads as "BHP" and "Tesla, Inc." as "Tesla": the company, without the share class and Limited
   function company(s) {
-    s = plain(s).replace(/\s*\[[^\]]*\]/g, "").replace(/\b(FPO|LIMITED|LTD|GROUP|HOLDINGS|INC|CORP|CORPORATION|PLC|ORD|NPV)\b\.?/gi, "").replace(/\s+/g, " ").trim();
-    if (s && s === s.toUpperCase()) s = s.split(" ").map(function (w) { return w.length > 3 ? w.charAt(0) + w.slice(1).toLowerCase() : w; }).join(" ");
-    return cut(s, 18);
+    s = plain(s);
+    var caps = s === s.toUpperCase();
+    s = s.replace(/\s*\[[^\]]*\]/g, "").replace(/^The /, "").replace(/( and| &| Public Limited)? Company\b/, "").replace(/\b(FPO|LIMITED|LTD|GROUP|HOLDINGS|INC|INCORPORATED|CORP|CORPORATION|PLC|P\.L\.C|ORD|NPV)\b\.?/gi, "").replace(/\s+/g, " ").trim();
+    if (s && caps) s = s.split(" ").map(function (w) { return w.length > 3 ? w.charAt(0) + w.slice(1).toLowerCase() : w; }).join(" ");
+    return cut(s, 20).replace(/( and|[\s,&])+$/, "");
   }
   // { quotes: { SYMBOL: { symbol, name, kind, currency, price, prev, change (per cent), points, at } } }
   function parseSpark(j) {
@@ -278,22 +281,30 @@
       if (price === null) return;
       var closes = ((((x.indicators || {}).quote || [])[0] || {}).close || []).filter(function (v) { return num(v) !== null; }).slice(-96);
       var type = String(m.instrumentType || "").toUpperCase();
-      out[sym] = { symbol: sym, name: TICKER_NAMES[sym] || company(m.shortName || m.longName || "") || sym.replace(/\.AX$/, ""),
+      out[sym] = { symbol: sym, name: TICKER_NAMES[sym] || (type === "CURRENCY" ? plain(m.shortName) : company(type === "EQUITY" && m.longName || m.shortName || m.longName || "")) || sym.replace(/\.AX$/, ""),
         kind: type === "CURRENCY" ? "fx" : type === "INDEX" ? "index" : type === "CRYPTOCURRENCY" ? "crypto" : "share",
-        currency: /^[A-Z]{3}$/.test(m.currency || "") ? m.currency : "", price: price, prev: prev,
+        currency: /^([A-Z]{3}|GBp|ZAc)$/.test(m.currency || "") ? m.currency : "", price: price, prev: prev,
         change: prev ? Math.round((price - prev) / prev * 10000) / 100 : null, points: closes, at: num(m.regularMarketTime) ? m.regularMarketTime * 1000 : 0 };
     });
     return { quotes: out };
   }
+  // a small price keeps the part that moves: $1.605 and $0.092 as the ASX quotes them, $0.00000471 for a coin
+  function small(p) {
+    var a = Math.abs(p);
+    return a > 0 && a < 2 ? p.toFixed(a >= 0.1 ? 3 : Math.min(12, Math.ceil(-Math.log(a) / Math.LN10) + 2)).replace(/(\.\d\d\d*?)0+$/, "$1") : thousands(p, 2);
+  }
   function thousands(n, dp) { var s = n.toFixed(dp), p = s.split("."); p[0] = p[0].replace(/\B(?=(\d{3})+(?!\d))/g, ","); return p.join("."); }
-  // a price the way people say it: 8,412 for an index, 0.6726 for a currency, $54.34 for a share
+  // London quotes its shares in pence and Johannesburg in cents: Yahoo's own codes for them
+  var HUNDREDTHS = { GBp: "p", ZAc: "c" };
+  // a price the way people say it: 8,412 for an index, 0.6726 for a currency, $54.34 for a share, 1,215p in London
   function price(q) {
     if (!q || q.price === null || q.price === undefined) return "";
     var p = q.price;
     if (q.kind === "fx") return p.toFixed(4);
     if (q.kind === "index") return thousands(p, p >= 1000 ? 0 : 2);
+    if (HUNDREDTHS[q.currency]) return thousands(p, p >= 1000 ? 0 : 2) + HUNDREDTHS[q.currency];
     var sign = q.currency === "AUD" || !q.currency ? "$" : q.currency === "USD" ? "US$" : q.currency + " ";
-    return sign + thousands(p, p >= 1000 ? 0 : 2);
+    return sign + (p >= 1000 ? thousands(p, 0) : small(p));
   }
   function change(q) { return q && q.change !== null && q.change !== undefined ? (q.change > 0 ? "+" : q.change < 0 ? "-" : "") + Math.abs(q.change).toFixed(Math.abs(q.change) < 10 ? 2 : 1) + "%" : ""; }
 

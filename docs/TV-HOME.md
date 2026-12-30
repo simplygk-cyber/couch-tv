@@ -22,6 +22,13 @@ scenery: the peaks, the volcano and the misty hills overlap the bottom of the di
 waterline scene the clock floats on the lake with a blurred reflection under the surface. Your apps
 and "keep watching" stay put.
 
+Six more wallpapers (northern lights, desert dunes, a palm bay, snowy pines, a lavender field and a quiet
+cove) are built in and off until you switch them on, in Home settings, Picture and sound. In `config.json` they
+are `w-aurora`, `w-dunes`, `w-palms`, `w-pines`, `w-lavender` and `w-coast` in `home.scenes`. The Roku and Apple TV
+apps have the five only.
+
+![The six more wallpapers](screens/more-wallpapers.jpg)
+
 - Start on one scene with `?scene=<name>`.
 - The **Classic** look is `?theme=classic`.
 - Swap in your own photos: see [Your own photos](#your-own-photos).
@@ -166,6 +173,11 @@ No computer and no `config.json` needed for the everyday settings. Press down to
 the gear, **Settings** (just before More apps). OK opens a small menu:
 
 - **Home settings** is couch-tv's own list.
+- **Change the look** is a small panel at the side while the home stays on screen, so every change shows as you make it: the
+  Now playing card, the music pop-up, the clock, the dock, Keep watching, the background and the screensaver. Left and
+  Right change a value, holding OK puts that one back, and **Put everything back** undoes all of them. With no music on it
+  shows a sample song. It is the same settings as Home settings, and holding OK on an app or a show opens it too. On a
+  Couch TV Studio design it has only what that design uses. It is not there in kids or guest mode.
 - **TV settings** is Android's own (Wi-Fi, picture, sound).
 
 The remote's own gear or Settings button opens the same menu
@@ -585,6 +597,7 @@ They win over `config.json` on that TV; About, Reset home settings goes back to 
 | Brazilian Portuguese | `pt` | 24 hour | Yes, since 0.13 | Yes, since 0.13 |
 | Arabic, with full right-to-left layout | `ar` | 12 hour | Yes, since 0.13 | |
 | Romanian | `ro` | 24 hour | Yes | |
+| Bulgarian | `bg` | 24 hour | Yes | Yes |
 | Simplified Chinese | `zh-CN` | 24 hour | Yes | Yes |
 | Korean | `ko` | 12 hour (오전/오후) | Yes | Yes |
 

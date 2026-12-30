@@ -226,7 +226,7 @@
   // gallery picture can name a real place without it being written into the home
   try { var qp = /[?&]place=([^&#]{1,40})/.exec(String((window.location || {}).search || "")); if (qp) { var qn = decodeURIComponent(qp[1].replace(/\+/g, " ")); if (/^[A-Za-z][A-Za-z .'-]{1,39}$/.test(qn)) DEMO_WX.place = qn; } } catch (e) {}
   var WMO = { 0: "Clear", 1: "Mostly clear", 2: "Partly cloudy", 3: "Cloudy", 45: "Fog", 48: "Fog", 51: "Drizzle", 53: "Drizzle", 55: "Drizzle", 56: "Drizzle", 57: "Drizzle",
-    61: "Light rain", 63: "Rain", 65: "Heavy rain", 66: "Rain", 67: "Rain", 71: "Snow", 73: "Snow", 75: "Snow", 77: "Snow", 80: "Showers", 81: "Showers", 82: "Heavy showers", 85: "Snow", 86: "Snow", 95: "Storms", 96: "Storms", 99: "Storms" };
+    61: "Light rain", 63: "Rain", 65: "Heavy rain", 66: "Rain", 67: "Rain", 71: "Snow", 73: "Snow", 75: "Snow", 77: "Snow", 80: "Showers", 81: "Showers", 82: "Heavy showers", 85: "Snow", 86: "Snow", 95: "Storms", 96: "Storms", 97: "Storms", 99: "Storms" };
   function wxIcon(code, day) {
     code = +code;
     if (code <= 1) return day === false ? "clear-night" : "sun";
@@ -246,8 +246,9 @@
     var fam = famOf(root), a = wxWords(code) + " from " + when, c = wxShort(code) + " from " + when;
     return fitPxText(a, room, 25, 1, 600, fam) ? a : fitPxText(c, room, 25, 1, 600, fam) ? c : wxShort(code);
   }
-  function hourLabel(d, i) { if (i === 0) return "Now"; var h = d.getHours(); return (h % 12 || 12) + (h < 12 ? "am" : "pm"); }
-  function hm(s) { var d = new Date(s); if (isNaN(d.getTime())) return ""; var h = d.getHours(), m = d.getMinutes(); return (h % 12 || 12) + ":" + (m < 10 ? "0" : "") + m; }
+  // h24: the home's clock is the 24 hour one (env.clock24), so the forecast's times are too
+  function hourLabel(d, i, h24) { if (i === 0) return "Now"; var h = d.getHours(); return h24 ? (h < 10 ? "0" : "") + h + ":00" : (h % 12 || 12) + (h < 12 ? "am" : "pm"); }
+  function hm(s, h24) { var d = new Date(s); if (isNaN(d.getTime())) return ""; var h = d.getHours(), m = d.getMinutes(); return (h24 ? (h < 10 ? "0" : "") + h : h % 12 || 12) + ":" + (m < 10 ? "0" : "") + m; }
   // the weather this TV has, in one shape (app.js weatherDirect: current, hourly, daily, minutely_15)
   // the demo's next 24 hours and 7 days in full (the forecast layer): made from the demo's own numbers
   function demoFull() {
@@ -264,7 +265,9 @@
     DEMO_WX.hourly.forEach(function (h, i) { h[0] = hl(i); });
     DEMO_WX.hours.forEach(function (h, i) { h.t = hl(i); });
     DEMO_WX.daily.forEach(function (d, i) { d[0] = dl(i); });
-    DEMO_WX.days.forEach(function (d, i) { d.d = dl(i); });
+    DEMO_WX.days.forEach(function (d, i) { d.d = dl(i); d.rise = timeAs("5:4" + (1 - Math.min(1, i)) + "am", h24); d.set = timeAs("7:2" + Math.min(9, 2 + i) + "pm", h24); });
+    DEMO_WX.rainFrom = h24 ? "13:20" : "1:20"; DEMO_WX.sunrise = h24 ? "05:41" : "5:41"; DEMO_WX.sunset = h24 ? "19:22" : "7:22";
+    DEMO_WX.uvFrom = h24 ? "08:50" : "8:50"; DEMO_WX.uvTo = h24 ? "16:10" : "4:10";
   }
   // the date as the forecast writes it (Open-Meteo's daily "time": 2026-11-18), in the TV's own time
   function ymd(d) { return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); }
@@ -359,15 +362,15 @@
     (w.daily || []).forEach(function (x) { if (x && x.date) sunOf[x.date] = [new Date(x.sunrise), new Date(x.sunset)]; });
     var nightAt = function (hd) { var s = sunOf[ymd(hd)]; return s && !isNaN(s[0].getTime()) && !isNaN(s[1].getTime()) ? hd < s[0] || hd >= s[1] : hd.getHours() < 6 || hd.getHours() >= 19; };
     if (w.hourly && w.hourly.length) {
-      out.hourly = w.hourly.slice(0, 8).map(function (x, i) { var hd = new Date(x.time); return [hourLabel(hd, i), x.code, Math.round(x.temp), i === 0 ? !out.is_day : nightAt(hd)]; });
-      out.hours = w.hourly.slice(0, 24).map(function (x, i) { var hd = new Date(x.time); return { t: hourLabel(hd, i), code: x.code, temp: Math.round(x.temp), pop: x.pop, uv: x.uv, night: i === 0 ? !out.is_day : nightAt(hd) }; });
+      out.hourly = w.hourly.slice(0, 8).map(function (x, i) { var hd = new Date(x.time); return [hourLabel(hd, i, env.clock24), x.code, Math.round(x.temp), i === 0 ? !out.is_day : nightAt(hd)]; });
+      out.hours = w.hourly.slice(0, 24).map(function (x, i) { var hd = new Date(x.time); return { t: hourLabel(hd, i, env.clock24), code: x.code, temp: Math.round(x.temp), pop: x.pop, uv: x.uv, night: i === 0 ? !out.is_day : nightAt(hd) }; });
     }
     if (w.daily && w.daily.length) {
       // "Today" is today's date, not simply the first day the forecast holds
       var today = ymd(now()), dname = function (x, i) { return x.date === today || (!x.date && i === 0) ? "Today" : DAYS[new Date(x.date + "T12:00:00").getDay()].slice(0, 3); };
-      out.days = w.daily.slice(0, 7).map(function (x, i) { return { d: dname(x, i), date: x.date, code: x.code, lo: Math.round(x.lo), hi: Math.round(x.hi), rise: hm(x.sunrise), set: hm(x.sunset), uv: x.uv, pop: x.pop }; });
+      out.days = w.daily.slice(0, 7).map(function (x, i) { return { d: dname(x, i), date: x.date, code: x.code, lo: Math.round(x.lo), hi: Math.round(x.hi), rise: hm(x.sunrise, env.clock24), set: hm(x.sunset, env.clock24), uv: x.uv, pop: x.pop }; });
       out.daily = w.daily.slice(0, 7).map(function (x, i) { return [dname(x, i), x.code, Math.round(x.lo), Math.round(x.hi)]; });
-      out.sunrise = hm(w.daily[0].sunrise); out.sunset = hm(w.daily[0].sunset);
+      out.sunrise = hm(w.daily[0].sunrise, env.clock24); out.sunset = hm(w.daily[0].sunset, env.clock24);
       if (out.hi === undefined) { out.hi = Math.round(w.daily[0].hi); out.lo = Math.round(w.daily[0].lo); }
       if (out.uv === undefined && w.daily[0].uv !== undefined) out.uv = Math.round(w.daily[0].uv);
       out.ahead = dayAhead(out, out.days);
@@ -375,26 +378,26 @@
     // sun protection today: from when the UV reaches 3 to when it falls under 3 (the hourly UV, worked
     // out to the nearest 10 minutes between hours); only today's hours, from now on
     if (w.hourly && w.hourly.length) {
-      var uvWin = uvWindow(w.hourly, ymd(now()));
+      var uvWin = uvWindow(w.hourly, ymd(now()), env.clock24);
       if (uvWin) { out.uvFrom = uvWin.from; out.uvTo = uvWin.to; }
     }
     if (w.rain15 && w.rain15.length) {
       var mx = Math.max.apply(null, w.rain15.concat([0.5]));
       out.rain = w.rain15.slice(0, 12).map(function (v) { return Math.round(clamp(v / mx, 0.03, 1) * 100); });
       var first = -1; for (var i = 0; i < w.rain15.length; i++) if (w.rain15[i] >= 0.2) { first = i; break; }
-      out.rainFrom = first < 0 ? "" : hm(Date.now() + first * 900000);
+      out.rainFrom = first < 0 ? "" : hm(Date.now() + first * 900000, env.clock24);
       out.rainMax = Math.max.apply(null, w.rain15);
     }
     if (wxF(env, o)) { out.unit = "f"; out.tempC = cNow; }
     return out;
   }
 
-  // [{ time, uv }] from now: { from, to } as "9:40am" words (from is "" while the UV is 3 or more now)
-  function uvWindow(hs, today) {
+  // [{ time, uv }] from now: { from, to } as "9:40am" words, "09:40" on a 24 hour clock (from is "" while the UV is 3 or more now)
+  function uvWindow(hs, today, h24) {
     var at = function (i, j) {
       var a = +hs[i].uv, b2 = +hs[j].uv, t0 = new Date(hs[i].time).getTime(), f = a === b2 ? 0 : clamp((3 - a) / (b2 - a), 0, 1);
       var d = new Date(Math.round((t0 + f * 3600000) / 600000) * 600000);
-      return fmt12(d);
+      return timeAs(fmt12(d), h24);
     };
     var on = function (i) { return hs[i] && isFinite(+hs[i].uv) && +hs[i].uv >= 3 && String(hs[i].time || "").slice(0, 10) === today; };
     var first = -1, last = -1;
@@ -581,24 +584,36 @@
     else t = minWords(60 - m) + (m === 59 ? " minute" : (60 - m) % 5 ? " minutes" : "") + " to\n" + hr(h + 1);
     return t.charAt(0).toUpperCase() + t.slice(1);
   }
-  // the moon's age in days from a known new moon (6 Jan 2000 18:14 UTC), and its name
+  // the moon's phase, 0 to 1 from one new moon to the next: how far it is round from the sun, with the uneven
+  // pace of both (Meeus, Astronomical Algorithms, chapter 48). Counting even months of 29.53 days was up to 17
+  // hours out, so the full moon was often a day out
+  var LUNATION = 29.530589 * 86400000;
+  function moonPhase(ms) {
+    var T = (ms / 86400000 - 10957.5) / 36525, sin = function (x) { return Math.sin(x * Math.PI / 180); };
+    var D = 297.85019 + 445267.1114 * T, M = 357.52911 + 35999.0503 * T, N = 134.9634 + 477198.8675 * T;
+    var a = D + 6.289 * sin(N) - 2.1 * sin(M) + 1.274 * sin(2 * D - N) + 0.658 * sin(2 * D) + 0.214 * sin(2 * N);
+    return ((a / 360) % 1 + 1) % 1;
+  }
+  // the moon now: its phase, its name and the full moon of today or the next one
   function moon(d) {
-    var age = ((d.getTime() - Date.UTC(2000, 0, 6, 18, 14)) / 86400000) % 29.530588;
-    if (age < 0) age += 29.530588;
-    var f = age / 29.530588;
+    var f = moonPhase(d.getTime()), at = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    at += ((1.5 - moonPhase(at)) % 1) * LUNATION;
+    for (var i = 0; i < 3; i++) at += (0.5 - moonPhase(at)) * LUNATION;
     var name = f < 0.03 || f > 0.97 ? "New moon" : f < 0.22 ? "Waxing crescent" : f < 0.28 ? "First quarter" : f < 0.47 ? "Waxing gibbous" : f < 0.53 ? "Full moon" : f < 0.72 ? "Waning gibbous" : f < 0.78 ? "Last quarter" : "Waning crescent";
-    var toFull = (14.765 - age + 29.530588) % 29.530588, full = new Date(d.getTime() + toFull * 86400000);
+    var toFull = (at - d.getTime()) / 86400000, full = new Date(at);
     return { f: f, name: name, full: toFull < 1 ? "Full moon tonight" : "Full moon " + (toFull < 6 ? DAYS[full.getDay()].slice(0, 3) : full.getDate() + " " + MONTHS[full.getMonth()].slice(0, 3)) };
   }
   // sunrise and sunset from the town's latitude and longitude (NOAA's short method), as local times
   function sunTimes(d, lat, lon) {
-    var rad = Math.PI / 180, day = Math.floor((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(d.getFullYear(), 0, 0)) / 86400000);
+    // of the day it is there now (by the sun, 4 minutes a degree): far away that is not always this TV's day
+    var there = new Date(d.getTime() + lon * 240000), y = there.getUTCFullYear(), base = Date.UTC(y, there.getUTCMonth(), there.getUTCDate());
+    var rad = Math.PI / 180, day = Math.floor((base - Date.UTC(y, 0, 0)) / 86400000);
     var g = 2 * Math.PI / 365 * (day - 1);
     var eq = 229.18 * (0.000075 + 0.001868 * Math.cos(g) - 0.032077 * Math.sin(g) - 0.014615 * Math.cos(2 * g) - 0.040849 * Math.sin(2 * g));
     var dec = 0.006918 - 0.399912 * Math.cos(g) + 0.070257 * Math.sin(g) - 0.006758 * Math.cos(2 * g) + 0.000907 * Math.sin(2 * g) - 0.002697 * Math.cos(3 * g) + 0.00148 * Math.sin(3 * g);
     var cosH = (Math.cos(90.833 * rad) / (Math.cos(lat * rad) * Math.cos(dec)) - Math.tan(lat * rad) * Math.tan(dec));
     if (cosH > 1 || cosH < -1) return null;
-    var ha = Math.acos(cosH) / rad, base = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+    var ha = Math.acos(cosH) / rad;
     var rise = new Date(base + (720 - 4 * (lon + ha) - eq) * 60000), set = new Date(base + (720 - 4 * (lon - ha) - eq) * 60000);
     return { rise: rise, set: set };
   }
@@ -609,16 +624,21 @@
       return m ? m[1] + ":" + m[2] + m[3].toLowerCase() : "";
     } catch (e) { return ""; }
   }
+  // "7:22pm" as this home tells the time: "19:22" when its clock is the 24 hour one
+  function timeAs(t, h24) { var m = h24 && /^(\d{1,2}):(\d{2})([ap])m$/.exec(t); return m ? ("0" + (+m[1] % 12 + (m[3] === "p" ? 12 : 0))).slice(-2) + ":" + m[2] : t; }
+  function clockAt(d, h24) { return timeAs(fmt12(d), h24); }
+  // an hour under a chart: "6am", or "06:00" on a 24 hour clock (the 24th is midnight again)
+  function hourAt(h, h24) { return clockAt(new Date(2000, 0, 1, h), h24).replace(h24 ? "" : ":00", ""); }
   function sunToday(env, o) {
     var w = weather(env, o);
-    if (env.demo) return { rise: "5:41am", set: "7:22pm", frac: 0.42 };
+    if (env.demo) return { rise: timeAs("5:41am", env.clock24), set: timeAs("7:22pm", env.clock24), frac: 0.42 };
     var src = wxSrc(o, env), p = src.place, t = now();
     if (p && isFinite(p.lat) && isFinite(p.lon)) {
       var s = sunTimes(t, +p.lat, +p.lon);
       // a place of its own in another time zone: its sunrise by its own clock, as that town sees it
       // (a place with no zone of its own: its times by this TV's clock, and the widget says so: tvClock)
       var own = src.picked && p.timezone && p.timezone !== "auto" && !!tzFmt(t, p.timezone);
-      var f = function (d) { return own ? tzFmt(d, p.timezone) : fmt12(d); };
+      var f = function (d) { return timeAs(own ? tzFmt(d, p.timezone) : fmt12(d), env.clock24); };
       if (s) return { rise: f(s.rise), set: f(s.set), frac: clamp((t - s.rise) / (s.set - s.rise), -0.1, 1.1), tvClock: src.picked && !own };
     }
     if (w && w.sunrise) return { rise: w.sunrise, set: w.sunset, frac: 0.5 };
@@ -1149,7 +1169,7 @@
     if (own) {
       // the town picked for this widget on this TV: its own sunrise and sunset, said in its own time
       var st = sunTimes(now(), own.lat, own.lon);
-      s = st ? { rise: sunAt(st.rise, own.timezone), set: sunAt(st.set, own.timezone), frac: clamp((now() - st.rise) / (st.set - st.rise), -0.1, 1.1) } : null;
+      s = st ? { rise: timeAs(sunAt(st.rise, own.timezone), env.clock24), set: timeAs(sunAt(st.set, own.timezone), env.clock24), frac: clamp((now() - st.rise) / (st.set - st.rise), -0.1, 1.1) } : null;
     }
     if (!s) return empty(root, b, "sun", own ? tl("No sunrise in {place} today", { place: own.name }) : "Set your town for the sun", own ? "" : "Hold OK, then Edit on the TV, then Place");
     var at = arc(s.frac);
@@ -1166,6 +1186,14 @@
       var s = new Date().toLocaleTimeString("en-AU", { timeZone: tz, hour: "numeric", minute: "2-digit", hour12: true });
       var m = /(\d{1,2}):(\d{2})\s*([ap]m)/i.exec(s);
       return m ? { h: +m[1] % 12 + (/p/i.test(m[3]) ? 12 : 0), m: +m[2], t: m[1] + ":" + m[2] + m[3].toLowerCase() } : null;
+    } catch (e) { return null; }
+  }
+  // how many minutes a city's clock is ahead of this TV's (under 0: behind), its date counted too: Los Angeles is
+  // 19 hours behind Sydney, not 5 ahead
+  function tzAhead(tz) {
+    try {
+      var d = new Date(), m = /(\d+)\/(\d+)\/(\d+),? +(\d+):(\d+)/.exec(d.toLocaleString("en-US", { timeZone: tz, hour12: false, year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }));
+      return Math.round((Date.UTC(+m[3], m[1] - 1, +m[2], +m[4] % 24, +m[5]) - Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes())) / 60000);
     } catch (e) { return null; }
   }
   // a city's time as the world clock shows it: 12 hour ("7:05pm") or 24 hour ("19:05")
@@ -1306,6 +1334,7 @@
     var label = q.label || (rd ? RULES[q.rule].name : month === 12 && day === 25 ? "Christmas" : day + " " + MONTHS[month - 1]);
     // a starter name kept after the date changed: the date itself, never "Christmas" over 3 March
     if (!rd && (tvSet(o, null, "day") !== undefined || tvSet(o, null, "month") !== undefined) && tvSet(o, null, "label") === undefined && STARTER_DAYS[String(label).toLowerCase()] && STARTER_DAYS[String(label).toLowerCase()] !== month + "/" + day) label = day + " " + MONTHS[month - 1];
+    if (unit === "weeks" && n < 7) unit = "days";   // the last week counts in days, never "0 weeks to go"
     var num = unit === "weeks" ? Math.round(n / 7) : n;
     var gone = n < 0;
     if (gone) n = -n;
@@ -2553,17 +2582,17 @@
   };
 
   // Doorbell: when it last rang, with the door camera's picture
-  function ringWords(at) {
+  function ringWords(at, h24) {
     var d = new Date(at), t = now(), day0 = new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime(), dd = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     var days = Math.round((day0 - dd) / 86400000);
     var day = days <= 0 ? "today" : days === 1 ? "yesterday" : days < 7 ? DAYS[d.getDay()] : d.getDate() + " " + MONTHS[d.getMonth()].slice(0, 3);
-    return [fmt12(d), "Last ring " + day, day.charAt(0).toUpperCase() + day.slice(1)];
+    return [clockAt(d, h24), "Last ring " + day, day.charAt(0).toUpperCase() + day.slice(1)];
   }
   R.doorbell = function (root, o, b, env) {
     var ha = haOf(env), info = ha.info || {}, al = alignOf(o), W = b.w - ed(b), H = b.h - ed(b);
     if (!env.demo && !info.doorbell) return soonFit(root, b, "doorbell", "doorbell");
     var bell = ha.bell, name = devName(o, env, null, bell && bell.name, "Doorbell");
-    var words = !bell ? ["Checking", "Home Assistant", "Checking"] : !bell.ok ? ["Not answering", "Home Assistant", "Home Assistant"] : bell.ringing ? ["Ringing now", name, "At the door"] : bell.at ? ringWords(bell.at) : ["No ring", "Not this week", "This week"];
+    var words = !bell ? ["Checking", "Home Assistant", "Checking"] : !bell.ok ? ["Not answering", "Home Assistant", "Home Assistant"] : bell.ringing ? ["Ringing now", name, "At the door"] : bell.at ? ringWords(bell.at, env.clock24) : ["No ring", "Not this week", "This week"];
     var ring = !env.demo && ha.ring && bell && bell.kept && ha.ring.at ? ha.ring : null;
     var src = env.demo ? bgImg("grose-valley") : ring ? ring.src : (ha.stills || {}).doorbell, cam = (env.demo || info.doorbell_camera) && setting(o, env, "picture") !== false;
     var hot = bell && bell.ringing ? "color:#ff453a;" : "";
@@ -2625,7 +2654,7 @@
         E("div", "cw-row", "width:100%;flex:none;margin-top:10px;align-items:flex-end;" + justify(al), [stat(kwh(e.total), "kWh today"), wide && showNow ? E("div", "", "width:36px;flex:none") : null,
           wide && showNow ? stat(kwh(e.power), tl("{unit} now", { unit: String(e.power_unit || "kW") }), "#30d158") : null]),
         E("div", "cw-col cw-grow", "width:100%;justify-content:flex-end;margin-top:14px;min-height:0", [hourBars(hours, Math.max(40, b.h - (axis ? 260 : 220)), wide ? 3 : 1),
-          axis ? E("div", "cw-row cw-sp cw-t23", "width:100%;margin-top:6px", ["12am", "6am", "12pm", "6pm", "12am"].map(function (x) { return E("span", "", "", [x]); })) : null])]);
+          axis ? E("div", "cw-row cw-sp cw-t23", "width:100%;margin-top:6px", [0, 6, 12, 18, 24].map(function (h) { return E("span", "", "", [hourAt(h, env.clock24)]); })) : null])]);
     }
     stop(root, "detail", "energy", name);
   };
@@ -3305,8 +3334,8 @@
     var hasAh = ahS !== undefined && ahS !== null && ahS !== "" && ahS !== "off" && isFinite(+ahS);
     var WW = window.CouchWidgetWeb, spare = bufS === undefined || !isFinite(+bufS) ? 10 : +bufS, ah = hasAh ? +ahS : env.demo ? 8 : undefined, am = hasAh ? +amS || 0 : 30;
     var lb = WW && ah !== undefined ? WW.leaveBy(v.minutes, ah, am, spare, now().getTime(), wdS) : null;
-    var arrive = ah !== undefined ? fmt12(new Date(2000, 0, 1, ah, am)) : "";
-    return { minutes: v.minutes, km: v.km, label: (tvSet(o, env, "label") || (o.__design || q).label) || (c.to.name ? tl("To {place}", { place: c.to.name }) : "To work"), leave: lb ? (lb.day ? lb.day + ", leave by " : "Leave by ") + fmt12(lb.at) : "", leaveAt: lb ? fmt12(lb.at) : "", leaveWhen: lb && lb.day ? lb.day : "", leaveDay: lb ? (lb.day === "Tomorrow" ? lb.day : lb.day.slice(0, 3)) : "", arrive: arrive, stale: !env.demo && !!(webOf(env, "commute", c.key) || {}).stale };
+    var arrive = ah !== undefined ? clockAt(new Date(2000, 0, 1, ah, am), env.clock24) : "", leaveAt = lb ? clockAt(lb.at, env.clock24) : "";
+    return { minutes: v.minutes, km: v.km, label: (tvSet(o, env, "label") || (o.__design || q).label) || (c.to.name ? tl("To {place}", { place: c.to.name }) : "To work"), leave: lb ? (lb.day ? lb.day + ", leave by " : "Leave by ") + leaveAt : "", leaveAt: leaveAt, leaveWhen: lb && lb.day ? lb.day : "", leaveDay: lb ? (lb.day === "Tomorrow" ? lb.day : lb.day.slice(0, 3)) : "", arrive: arrive, stale: !env.demo && !!(webOf(env, "commute", c.key) || {}).stale };
   }
   // the leave by day ("Tomorrow", "Monday" or its first three letters, widget-web.js leaveBy) in the TV's language
   function dayWords(d) {
@@ -3520,7 +3549,7 @@
   };
   CR.solar = CR.sun = function (root, o, b, env) {
     var s = sunToday(env, o), own = o && o.kind === "solar" && !env.demo ? pickedPlace(o, env) : null;
-    if (own) { var st = sunTimes(now(), own.lat, own.lon); s = st ? { rise: sunAt(st.rise, own.timezone), set: sunAt(st.set, own.timezone), frac: clamp((now() - st.rise) / (st.set - st.rise), -0.1, 1.1) } : null; }
+    if (own) { var st = sunTimes(now(), own.lat, own.lon); s = st ? { rise: timeAs(sunAt(st.rise, own.timezone), env.clock24), set: timeAs(sunAt(st.set, own.timezone), env.clock24), frac: clamp((now() - st.rise) / (st.set - st.rise), -0.1, 1.1) } : null; }
     if (!s) return empty(root, b, "sun", "Set your town for the sun", "");
     // a place of its own is named (and, with no time zone of its own, its times are by this TV's clock)
     var sp = pickedPlace(o, env), sn = sp && sp.name ? sp.name : "";
@@ -3762,10 +3791,11 @@
   // ---- Agenda: today's events from the calendar link kept on the TV ----
   var EV_COL = ["#ff9f0a", "#30d158", "#64d2ff", "#bf5af2", "#ff453a", "#ffd60a"];
   function hhmm(ms, env) { var p = clockParts(new Date(ms), {}, env); return p.t + p.ap; }
-  function dayStart(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
+  // midnight of that day, or of the day k days on: by the calendar, since a day the clocks change on has 23 or 25 hours
+  function dayStart(d, k) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + (k || 0)).getTime(); }
   // the calendar's events for a day (0 today, 1 tomorrow), still to come when it is today
   function evDay(evs, k, env) {
-    var t = now(), s = dayStart(t) + k * 86400000, e = s + 86400000;
+    var t = now(), s = dayStart(t, k), e = dayStart(t, k + 1);
     return (evs || []).filter(function (x) { return x.start < e && x.end > s && (k || x.allDay || x.end > t.getTime()); })
       .map(function (x, i) { return { title: x.title, when: x.allDay ? "All day" : hhmm(x.start, env), col: EV_COL[i % EV_COL.length], start: x.start, end: x.end, allDay: x.allDay }; });
   }
@@ -4184,15 +4214,15 @@
     kit: { ed: ed, tl: tl, wl: wl, dayName: dayName, E: E, S: S, svg: svg, ic: ic, add: add, empty: empty, px: px, clamp: clamp, rgba: rgba, avatar: avatar, cssImg: cssImg, now: now, dataOf: dataOf,
       weather: weather, wxIcon: wxIcon, wxWords: wxWords, shows: shows, showsFor: showsFor, music: music, photos: photos, people: people,
       appNode: appNode, appsFor: appsFor, appName: appName, appIcon: appIcon, demoImg: demoImg, bgImg: bgImg,
-      sunToday: sunToday, sunTimes: sunTimes, moon: moon, tzTime: tzTime, CITY: CITY, DAYS: DAYS, MONTHS: MONTHS, longDate: longDate, clockParts: clockParts,
+      sunToday: sunToday, sunTimes: sunTimes, moon: moon, tzTime: tzTime, tzAhead: tzAhead, CITY: CITY, DAYS: DAYS, MONTHS: MONTHS, longDate: longDate, clockParts: clockParts,
       roomsOf: roomsOf, roomOn: roomOn, roomMode: roomMode, MODE_WORD: MODE_WORD, MODE_COL: MODE_COL, acTint: acTint, acCol: acCol, tdeg: tdeg, scenesOf: scenesOf,
       airOf: airOf, aqiBand: aqiBand, airIn: airIn, surfOf: surfOf, surfUnits: surfUnits, waveIn: waveIn, windIn: windIn, moonSouth: moonSouth, wxHead: wxHead, uvLine: uvLine, surfPlace: surfPlace, pickedPlace: pickedPlace, compass: compass,
       // this widget's own settings and honest headings (WIDGET-SETTINGS-CONTRACT.md)
-      setting: setting, tvSet: tvSet, devName: devName, webName: webName, feedFor: feedFor, unitF: unitF, roomUnit: roomUnit, tconv: tconv, sensorConv: sensorConv, Timer: Timer, mmss: mmss, ring: ring, dial: dial, dayIndex: dayIndex, fmt12: fmt12,
+      setting: setting, tvSet: tvSet, devName: devName, webName: webName, feedFor: feedFor, unitF: unitF, roomUnit: roomUnit, tconv: tconv, sensorConv: sensorConv, Timer: Timer, mmss: mmss, ring: ring, dial: dial, dayIndex: dayIndex, clockAt: clockAt, hourAt: hourAt,
       // things typed at home (athome.js through app.js)
       // the time widgets' own settings, read again by their layers (Timers, World clocks, Calendar)
       worldOf: worldOf, tzShow: tzShow, timerOwn: timerOwn, minWordsShort: minWordsShort, weekStart: weekStart, weekHead: weekHead,
-      athome: athome, listOf: listOf, wifiOf: wifiOf, guideOf: guideOf, guidePart: guidePart, agendaEvents: agendaEvents, memoryList: memoryList, memoryWeek: memoryWeek, mixed: mixed, guideIcon: guideIcon, qrNode: qrNode, demoEvents: demoEvents, evDay: evDay, hhmm: hhmm, EV_COL: EV_COL, yearsAgo: yearsAgo }
+      athome: athome, listOf: listOf, wifiOf: wifiOf, guideOf: guideOf, guidePart: guidePart, agendaEvents: agendaEvents, memoryList: memoryList, memoryWeek: memoryWeek, mixed: mixed, guideIcon: guideIcon, qrNode: qrNode, demoEvents: demoEvents, evDay: evDay, dayStart: dayStart, hhmm: hhmm, EV_COL: EV_COL, yearsAgo: yearsAgo }
   };
   // the smart home and music widgets' readers, for their detail layers (widget-detail.js)
   window.CouchWidgets.kit.ha = { haOf: haOf, controlsOf: controlsOf, ctlIcon: ctlIcon, ctlWord: ctlWord, speakersOf: speakersOf, airplayOf: airplayOf, apSpeakers: apSpeakers, pickedOf: pickedOf, houseSafe: houseSafe, opensHouse: opensHouse, spkWord: spkWord, spkSong: spkSong, sensorPick: sensorPick, sensorText: sensorText, SENSOR_MISSING: SENSOR_MISSING, sampleSensor: sampleSensor, poolOf: poolOf, poolRoles: poolRoles, C10_MODE: C10_MODE, spark: spark, hourBars: hourBars, kwh: kwh, ringWords: ringWords, coverOk: coverOk, stillWidth: stillWidth, SENSOR_ICON: SENSOR_ICON };

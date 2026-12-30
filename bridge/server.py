@@ -17,6 +17,7 @@ import re
 import secrets
 import socket
 import time
+import unicodedata
 import urllib.parse
 from collections.abc import MutableMapping
 from datetime import datetime, timezone
@@ -30,6 +31,7 @@ import agenda
 import custom_cards
 import finder
 import history_import
+import guest
 import kids
 import messages
 import move
@@ -323,9 +325,12 @@ def extract_auth_key(request):
     api_key = (request.headers.get("X-API-Key") or "").strip()
     if api_key:
         return api_key
-    q_key = (request.query.get("key") or request.query.get("token") or "").strip()
-    if q_key:
-        return q_key
+    # A key in the link is for reads only. The one exception: web TV homes installed before this rule
+    # send their account photos with ?key=, and must keep working against a newer bridge.
+    if request.method in ("GET", "HEAD") or (request.method == "POST" and request.path == "/api/photos"):
+        q_key = (request.query.get("key") or request.query.get("token") or "").strip()
+        if q_key:
+            return q_key
     # (no cookie: the phone's Home settings page fetches its photos with the header, so the key is never in
     # a cookie, which every other web service on this computer would be sent too)
     return None
@@ -507,10 +512,14 @@ def record_failed_attempt(ip, key, now=None):
 async def body(request):
     if not request.body_exists:
         return {}
-    try:
-        data = await request.json()
-    except Exception:
-        raise ApiError(400, "body must be JSON", key="err_body_must_be_json")
+    if "_parsed_json" in request:
+        data = request["_parsed_json"]  # read once by the middleware, "null" included
+    else:
+        try:
+            data = await request.json()
+        except Exception:
+            raise ApiError(400, "body must be JSON", key="err_body_must_be_json")
+        request["_parsed_json"] = data
     if not isinstance(data, dict):
         raise ApiError(400, "body must be a JSON object", key="err_body_must_be_json_object")
     return data
@@ -581,9 +590,13 @@ async def middleware(request, handler):
             tv_id = request.query.get("tv")
             if not tv_id and request.method == "POST" and request.body_exists and request.path not in RAW_POSTS:
                 try:
-                    data = await request.json()  # aiohttp keeps the body, handlers read it again
+                    data = await request.json()
+                    request["_parsed_json"] = data
                     tv_id = data.get("tv") if isinstance(data, dict) else None
-                except Exception:
+                # LookupError: a made up charset. RecursionError: very deep nesting. body() then
+                # reads it again and answers 400, so neither turns into a 500 here
+                except (ValueError, LookupError, RecursionError) as e:
+                    log.debug("ignoring invalid JSON while reading tv_id for %s: %s", request.path, e)
                     tv_id = None
             tv_id = tv_id or DEFAULT_TV
             if tv_id not in TVS:
@@ -606,9 +619,9 @@ async def middleware(request, handler):
             resp = web.json_response({"ok": False, "error": str(e), **messages.err_fields(e)}, status=400)
         except web.HTTPException:
             raise
-        except Exception as e:
+        except Exception:
             log.exception("handler failed")
-            resp = web.json_response({"ok": False, "error": f"bridge error: {e}"}, status=500)
+            resp = web.json_response({"ok": False, "error": "bridge error"}, status=500)
 
     # Set CORS headers only when origin is allowed (couch-tv#73)
     if origin and origin_ok:
@@ -1556,8 +1569,7 @@ async def _appletv_show_link(show):
     except Exception as e:
         log.warning("kids: could not look up %s: %s", title, e)
         return app_id, None, False
-    norm = lambda t: re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()
-    if not best or norm(best.get("title")) != norm(title):
+    if not best or not kids.same_title(best.get("title"), title):
         return app_id, None, False   # a near name is another show
     for p in best.get("providers") or []:
         app = apps.BY_ID.get(p.get("service"))
@@ -2114,12 +2126,33 @@ async def kids_list():
             if isinstance(s.get("app"), dict) and s["app"].get("package"):
                 s["app"] = dict(s["app"], package=tv_build(s["app"]["package"]))
             shows.append(s)
-        out.append({"id": p["id"], "name": p["name"], "shows": shows,
-                    "apps": [{"package": tv_build(k), "name": names.get(k, k)} for k in pub["apps"]],
-                    # the same hash config.js carries, so a PIN changed on the phone reaches the TV
-                    # without a restart. Never the PIN itself.
-                    "pin_hash": pub["pin_hash"], "pin_salt": pub["pin_salt"], "pin_rounds": pub["pin_rounds"]})
+        item = {"id": p["id"], "name": p["name"], "shows": shows,
+                "apps": [{"package": tv_build(k), "name": names.get(k, k)} for k in pub["apps"]],
+                # the same hash config.js carries, so a PIN changed on the phone reaches the TV
+                # without a restart. Never the PIN itself.
+                "pin_hash": pub["pin_hash"], "pin_salt": pub["pin_salt"], "pin_rounds": pub["pin_rounds"]}
+        if pub.get("bedtime"):
+            item["bedtime"] = pub["bedtime"]
+            item["bedtime_status"] = pub["bedtime_status"]
+        out.append(item)
     return out
+
+
+async def h_guest_mode_get(request):
+    """Current Guest Mode state (never mutates personal profiles)."""
+    return ok(**guest.state())
+
+
+async def h_guest_mode_set(request):
+    """Toggle Guest Mode or update the guest app row: {enabled?: bool, apps?: [...]}."""
+    data = await body(request)
+    try:
+        st = guest.set_state(enabled=data.get("enabled"), guest_apps=data.get("apps"))
+    except ValueError as e:
+        raise ApiError(400, str(e))
+    for tv_id in TVS:
+        with_tv(tv_id, push_now)
+    return ok(**st)
 
 
 async def h_kids_get(request):
@@ -2164,6 +2197,16 @@ async def h_kids_set(request):
             kids.set_shows(pid, [s for s in m["shows"] if s["id"] != data.get("id")])
         elif action == "apps":
             kids.set_apps(pid, data.get("apps"))
+        elif action == "bedtime":
+            try:
+                kids.set_bedtime(pid, data.get("bedtime"))
+            except ValueError as e:
+                raise ApiError(400, str(e))
+        elif action == "grace":
+            try:
+                kids.grant_grace(pid, data.get("minutes", 15))
+            except ValueError as e:
+                raise ApiError(400, str(e))
         elif action == "pin":
             if not kids.good_pin(data.get("new_pin")):
                 raise ApiError(400, "The PIN must be 4 to 8 digits.", key="err_pin_4_to_8_digits")
@@ -2432,7 +2475,8 @@ async def h_say(request):
 
 async def h_say_message(request):
     data = await body(request)
-    return ok(message=say.message(_current.get(), data.get("text"), data.get("from"), data.get("seconds")))
+    return ok(message=say.message(_current.get(), data.get("text"), data.get("from"), data.get("seconds"),
+                                  data.get("kind")))
 
 
 async def h_say_design(request):
@@ -3050,7 +3094,8 @@ WEATHER_EVERY = 30 * 60
 WMO = {0: "Clear", 1: "Mostly clear", 2: "Partly cloudy", 3: "Cloudy", 45: "Fog", 48: "Fog",
        51: "Drizzle", 53: "Drizzle", 55: "Drizzle", 56: "Drizzle", 57: "Drizzle",
        61: "Light rain", 63: "Rain", 65: "Heavy rain", 66: "Rain", 67: "Rain",
-       80: "Showers", 81: "Showers", 82: "Heavy showers", 95: "Storms", 96: "Storms", 99: "Storms"}
+       71: "Snow", 73: "Snow", 75: "Snow", 77: "Snow", 85: "Snow", 86: "Snow",
+       80: "Showers", 81: "Showers", 82: "Heavy showers", 95: "Storms", 96: "Storms", 97: "Storms", 99: "Storms"}
 weather_cache = {"at": 0.0, "data": None}
 _weather_by_town = {}   # a TV whose town was picked in Home settings (the TV or the phone's page): {(lat, lon): cache}
 
@@ -3301,13 +3346,22 @@ def clean_settings(s):
         out["keep_watching_style"] = s["keep_watching_style"]
     sp = s.get("spotify")   # Home settings, Spotify (the local Now playing card): only the known keys
     if isinstance(sp, dict):
-        o = {k: sp[k] for k in ("enabled", "show_card", "controls", "show_app", "hide_idle") if isinstance(sp.get(k), bool)}
+        o = {k: sp[k] for k in ("enabled", "show_card", "controls", "show_app", "hide_idle", "wide_card",
+                                "pop_up", "card_hold") if isinstance(sp.get(k), bool)}
         if config.spotify_seek(sp.get("seek_seconds")):   # the one rule: config.SPOTIFY_SEEK_STEPS
             o["seek_seconds"] = sp["seek_seconds"]
         if sp.get("title_mode") in ("dots", "pingpong", "continuous"):
             o["title_mode"] = sp["title_mode"]
         if sp.get("align") in ("classic", "center"):
             o["align"] = sp["align"]
+        if sp.get("card_width") in config.SPOTIFY_CARD_WIDTHS:
+            o["card_width"] = sp["card_width"]
+        buttons = config.spotify_buttons(sp.get("card_buttons"), config.SPOTIFY_CARD_BUTTONS)
+        if buttons is not None:
+            o["card_buttons"] = buttons
+        pop = config.spotify_pop(sp.get("pop"))
+        if pop:
+            o["pop"] = pop
         if o:
             out["spotify"] = o
     if isinstance(s.get("ambient_music"), bool):
@@ -3328,6 +3382,8 @@ def clean_settings(s):
         out["nav_sound"] = s["nav_sound"]
     if s.get("start_focus") in ("people", "apps", "keep_watching"):
         out["start_focus"] = s["start_focus"]
+    if s.get("focus_return") in ("nearest", "smart", "row"):
+        out["focus_return"] = s["focus_return"]
     if s.get("glass_focus") in ("colour", "glass"):   # glass app icons: the focused app (#32)
         out["glass_focus"] = s["glass_focus"]
     if isinstance(s.get("video"), bool):
@@ -3525,7 +3581,9 @@ def guest_name(v):
     if not isinstance(v, str) or _GUEST_BAD.search(v):
         return ""
     v = re.sub(r"[\x00-\x1f\x7f\u2028\u2029]+", " ", v)
-    v = "".join(c if (c.isalnum() or c in " '&,.!-") else " " for c in v)
+    v = v.replace("\u2018", "'").replace("\u2019", "'")   # a phone's keyboard types a curly apostrophe
+    # an accent or a vowel sign (category M) stays with its letter
+    v = "".join(c if (c.isalnum() or c in " '&,.!-" or unicodedata.category(c)[0] == "M") else " " for c in v)
     return re.sub(r"\s+", " ", v).strip()[:38].strip()
 
 
@@ -5163,15 +5221,19 @@ async def untitled_resolve():
         if not opened:   # a play couch-tv opened is already logged: nothing to say while it waits
             _why_no_row(u, rows, now)
         return
+    up_next = (apps.BY_PACKAGE.get(u["pkg"]) or {}).get("watch_next_is_up_next")
     if opened:
         season, episode = _wn_num(best.get("season")), _wn_num(best.get("episode"))
-        if not (season and episode) or (season, episode) == (_wn_num(opened.get("season")),
-                                                           _wn_num(opened.get("episode"))):
-            u["done"] = True   # the app agrees with what was logged when it was opened
+        if up_next or not (season and episode) or (season, episode) == (_wn_num(opened.get("season")),
+                                                                      _wn_num(opened.get("episode"))):
+            u["done"] = True   # the app agrees with what was logged when it was opened (an up next row cannot say)
             seen_playing["_untitled"] = u
             return
         # the app resumed (or moved on to) another episode than the one couch-tv logged
         best = {**best, "season": season, "episode": episode}
+    elif up_next:
+        # the row already points at the next episode, so the one watched is unknown: the show only
+        best = {**best, "season": None, "episode": None, "episode_title": None}
     u["done"], u["named_by"] = True, "watch-next"
     seen_playing["_untitled"] = u
     poster = best.get("poster") if str(best.get("poster") or "").startswith("https://") else None
@@ -5548,7 +5610,7 @@ async def keep_disabled_loop():
         done = False
         path = os.path.join(HERE, tv.keep_disabled_file or "")
         try:
-            with open(path) as f:
+            with open(path, encoding="utf-8") as f:
                 listed = json.load(f)
             packages, to_enable = _keep_disabled_lists(listed, tv.id)
         except (FileNotFoundError, IsADirectoryError, json.JSONDecodeError, TypeError):
@@ -6305,6 +6367,8 @@ def make_app():
     r.add_get("/api/people", h_people_get)
     r.add_post("/api/people", h_people_set)
     r.add_get("/api/who", h_who_get)
+    r.add_get("/api/guest-mode", h_guest_mode_get)
+    r.add_post("/api/guest-mode", h_guest_mode_set)
     r.add_get("/api/kids", h_kids_get)
     r.add_post("/api/kids", h_kids_set)
     r.add_post("/api/who", h_who_set)
@@ -6432,5 +6496,12 @@ def make_app():
 
 
 if __name__ == "__main__":
-    web.run_app(make_app(), host=os.environ.get("BIND_HOST", "0.0.0.0"), port=PORT,
+    bind_host = os.environ.get("BIND_HOST", "0.0.0.0")
+    if not config.PAIRING_KEY and bind_host not in ("127.0.0.1", "localhost", "::1"):
+        log.warning(
+            "binding to %s without bridge.pairing_key set; "
+            "any device on the local network can call the bridge API",
+            bind_host,
+        )
+    web.run_app(make_app(), host=bind_host, port=PORT,
                 access_log=None, print=lambda *_: log.info("listening on %s", PORT))

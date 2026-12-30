@@ -108,20 +108,27 @@
   }
   // one person's name as the TV shows it: a first name, letters only, never a booking code or a number
   var NOT_NAMES = /^(reserved|reservation|booked|booking|bookings|closed|blocked|block|not|available|unavailable|airbnb|vrbo|homeaway|stayz|guest|guests|stay|busy|hold|owner|occupied|private|event|new|confirmed|tentative|check|in|out)$/i;
+  // the letters a name may hold, in any script: accented Latin (Vietnamese too), Greek, Cyrillic, Hebrew,
+  // Arabic, the scripts of India, Thai, Korean, kana and Chinese. Written out: old WebViews have no \p{L}
+  var LETTERS = "A-Za-z\u00C0-\u1FFF\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF";
+  var NOT_WORD = new RegExp("[^" + LETTERS + "' -]", "g"), NOT_FULL = new RegExp("[^" + LETTERS + "0-9 '&,.!-]", "g");
+  // a phone's keyboard types a curly apostrophe (O\u2019Brien): the same name as with a straight one
+  function plainQuote(s) { return s.replace(/[\u2018\u2019]/g, "'"); }
   function guestWord(v) {
     if (typeof v === "string" && /[:/@]|www\./i.test(v)) return "";   // never a link or an address
-    var w = line(v, 30).replace(/[^A-Za-zÀ-ɏͰ-ϿЀ-ӿ' -]/g, " ").replace(/\s+/g, " ").trim();
+    var w = plainQuote(line(v, 30)).replace(NOT_WORD, " ").replace(/\s+/g, " ").trim();
     w = w.split(" ")[0] || "";
     w = w.replace(/^['-]+|['-]+$/g, "");
     if (w.length < 2 || NOT_NAMES.test(w)) return "";
-    return w.charAt(0).toUpperCase() + w.slice(1);
+    // Georgian names have no capital first letter (toUpperCase gives one few TV fonts can draw)
+    return /^[\u10D0-\u10FF]/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1);
   }
   // the name of the guest staying now, as the Welcome widget shows it after the greeting ("Sarah",
   // "the Nguyen family"): one line of up to 38 characters, letters, digits, spaces and ' & , . ! -.
   // Never a link or an address. The same rule as Store.guestName in the on-TV app and bridge/guest.py.
   function guestFull(v) {
     if (typeof v !== "string" || /[:/@]|www\./i.test(v)) return "";
-    return line(v, 200).replace(/[^A-Za-z0-9\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF\u0590-\u06FF\u0E00-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF '&,.!-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 38).trim();
+    return plainQuote(line(v, 200)).replace(NOT_FULL, " ").replace(/\s+/g, " ").trim().slice(0, 38).trim();
   }
   // the guest's first name from a calendar event's title, or "" when the title only says it is booked:
   // "Reserved - Sarah Smith" (VRBO and many channel managers), "Sarah Smith (HM2AB3CD4E)", "Stay: Sarah",
@@ -184,7 +191,7 @@
       var s = stays[i], ci = atTime(s.from, cin), co = atTime(s.to, cout);
       if (t >= co) continue;
       var view = { guest: s.guest, guests: s.guests, typed: s.typed, key: s.key, from: s.from, to: s.to, checkin: ci, checkout: co, nights: s.nights };
-      if (s.from - 86400000 <= today) {
+      if (addDays(new Date(s.from), -1).setHours(0, 0, 0, 0) <= today) {
         view.phase = t < ci ? (today === s.from ? "arrival" : "before") : today === s.to ? "lastday" : "during";
         view.night = Math.min(s.nights, Math.max(1, Math.round((today - s.from) / 86400000) + 1));
         view.next = stays[i + 1] ? { guest: stays[i + 1].guest, key: stays[i + 1].key, from: stays[i + 1].from } : null;
@@ -211,8 +218,8 @@
   // ---------------- a calendar (.ics) ----------------
   // RFC 5545, the parts calendars at home use: events, all day or timed, in UTC, the TV's own time or
   // a named time zone; repeats daily, weekly, monthly or yearly with an interval, a count or an end,
-  // on given weekdays or month days; dates left out of a repeat; one changed date of a repeat; and
-  // cancelled events. Only the title and the times are kept.
+  // on given weekdays or month days, or the first, second or last of those in the month; dates left out
+  // of a repeat; one changed date of a repeat; and cancelled events. Only the title and the times are kept.
   function unfold(text) { return String(text || "").replace(/\r\n|\r/g, "\n").replace(/\n[ \t]/g, ""); }
   function unesc(v) { return String(v).replace(/\\[nN]/g, " ").replace(/\\([,;\\:])/g, "$1"); }
   // NAME;P=V;P2="V":VALUE, with a colon inside quotes kept in the parameter
@@ -269,6 +276,9 @@
     var out = [], freq = rule.FREQ, iv = Math.max(1, parseInt(rule.INTERVAL, 10) || 1), count = parseInt(rule.COUNT, 10) || 0;
     var until = rule.UNTIL ? when(rule.UNTIL, rule.UNTIL.length === 8 ? { VALUE: "DATE" } : null) : null, untilMs = until ? (until.allDay ? until.ms + 86399999 : until.ms) : Infinity;
     var byday = (rule.BYDAY || "").split(",").filter(Boolean), bymd = (rule.BYMONTHDAY || "").split(",").filter(Boolean).map(function (x) { return parseInt(x, 10); });
+    // which of a month's days to keep: Outlook writes "the second Thursday" as BYDAY=TH;BYSETPOS=2, and
+    // "the last weekday" is BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1
+    var pos = (rule.BYSETPOS || "").split(",").map(function (x) { return parseInt(x, 10); }).filter(Boolean);
     var keepFrom = from - 31 * 86400000;
     var d0 = new Date(start), n = 0, guard = 0, emit = function (d) {
       var t = d.getTime();
@@ -282,26 +292,36 @@
     if (freq === "DAILY") {
       for (var dd = d0; guard++ < 40000; dd = hms(addDays(dd, iv))) { if (byday.length && byday.indexOf(WD[dd.getDay()]) < 0) continue; if (!emit(dd)) break; }
     } else if (freq === "WEEKLY") {
-      var days = byday.length ? byday.map(function (x) { return WD.indexOf(x.slice(-2)); }).filter(function (x) { return x >= 0; }).sort() : [d0.getDay()];
-      var wk = addDays(new Date(d0.getFullYear(), d0.getMonth(), d0.getDate()), -d0.getDay());
+      // the day a week starts on (Monday when the calendar does not say) decides which Saturday and Sunday
+      // go together in "every second weekend"; days counts from it
+      var ws = Math.max(0, WD.indexOf(rule.WKST || "MO")), fromWs = function (wd) { return (wd - ws + 7) % 7; };
+      var days = (byday.length ? byday.map(function (x) { return WD.indexOf(x.slice(-2)); }).filter(function (x) { return x >= 0; }) : [d0.getDay()]).map(fromWs).sort();
+      var wk = addDays(new Date(d0.getFullYear(), d0.getMonth(), d0.getDate()), -fromWs(d0.getDay()));
       outer: for (; guard++ < 6000; wk = addDays(wk, 7 * iv)) {
         for (var i = 0; i < days.length; i++) { if (!emit(hms(addDays(wk, days[i])))) break outer; }
       }
     } else if (freq === "MONTHLY" || freq === "YEARLY") {
       var step = freq === "MONTHLY" ? iv : 12 * iv, months = rule.BYMONTH ? rule.BYMONTH.split(",").map(function (x) { return parseInt(x, 10) - 1; }) : null;
+      var weekdays = byday.map(function (x) { return /^([+-]?\d+)?([A-Z]{2})$/.exec(x); }).filter(Boolean);
       outer2: for (var k = 0; guard++ < 3000; k += freq === "YEARLY" && months ? 1 : step) {
         var base = new Date(d0.getFullYear(), d0.getMonth() + k, 1);
         if (freq === "YEARLY" && months && (months.indexOf(base.getMonth()) < 0 || (k / 12 | 0) % iv)) continue;
         var last = new Date(base.getFullYear(), base.getMonth() + 1, 0).getDate(), hits = [];
         if (bymd.length) bymd.forEach(function (x) { var dm = x < 0 ? last + 1 + x : x; if (dm >= 1 && dm <= last) hits.push(dm); });
-        else if (byday.length) byday.forEach(function (x) {
-          var mm = /^([+-]?\d+)?([A-Z]{2})$/.exec(x); if (!mm) return;
-          var wd = WD.indexOf(mm[2]), all = [];
-          for (var dm = 1; dm <= last; dm++) if (new Date(base.getFullYear(), base.getMonth(), dm).getDay() === wd) all.push(dm);
-          if (!mm[1]) hits = hits.concat(all); else { var nth = parseInt(mm[1], 10), pick = nth > 0 ? all[nth - 1] : all[all.length + nth]; if (pick) hits.push(pick); }
-        });
+        else if (byday.length) { for (var dm = 1; dm <= last; dm++) hits.push(dm); }
         else if (d0.getDate() <= last) hits.push(d0.getDate());
+        // A month day must also match BYDAY, including an ordinal such as the last Friday.
+        if (byday.length) hits = hits.filter(function (dm) {
+          var wd = WD[(base.getDay() + dm - 1) % 7];
+          return weekdays.some(function (w) {
+            if (w[2] !== wd) return false;
+            if (!w[1]) return true;
+            var nth = parseInt(w[1], 10);
+            return nth > 0 ? nth === Math.ceil(dm / 7) : nth === -Math.ceil((last - dm + 1) / 7);
+          });
+        });
         hits.sort(function (a, b) { return a - b; });
+        if (pos.length) hits = hits.filter(function (x, i) { return pos.indexOf(i + 1) >= 0 || pos.indexOf(i - hits.length) >= 0; });
         for (var h = 0; h < hits.length; h++) { if (!emit(hms(new Date(base.getFullYear(), base.getMonth(), hits[h])))) break outer2; }
       }
     } else out.push(start);

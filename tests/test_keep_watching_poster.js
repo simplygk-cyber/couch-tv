@@ -18,13 +18,13 @@ assert(appJs.includes('ST.keep_watching_style = KW_POSTER ? "poster" : "card"'),
 assert(appJs.includes('if (NIGHT && !nightPosters()) {\n      // lock screen notifications'), 'shows: cards unless posters');
 assert(appJs.includes('if (NIGHT && !nightPosters()) {\n        el.className = "tile ncard ccard";'), 'custom cards: cards unless posters');
 // the Loop look, the TV's own Spotify row and a Studio design keep their own shapes
-assert(appJs.includes('function postersFit() { return NIGHT && !LOOP && !LOCAL_SPOTIFY && !(typeof CouchDesign !== "undefined" && CouchDesign.on()); }'), 'not in Loop, the Spotify row or a design');
+assert(appJs.includes('function postersFit() { return NIGHT && !LOOP && !splitRow() && !(typeof CouchDesign !== "undefined" && CouchDesign.on()); }'), 'not in Loop, the Spotify row or a design');
 assert(appJs.includes('function nightPosters() { return postersFit() && KW_POSTER; }'), 'posters only where they fit');
 assert(appJs.includes('if (KW_ON && postersFit()) rows.push({ kind: "toggle", key: "kw-posters"'), 'the switch shows only where posters apply');
 assert(css.includes('html.kw-poster.theme-night .shelf .show { width: 15.625rem; height: 8.789rem; }'), 'two dock columns wide, 16:9');
 assert(css.includes('.no-flex-gap.kw-poster.theme-night .shelf-track > * + * { margin-left: 1.625rem; }'), 'older WebViews keep the gap');
 
-// all 17 languages have the string
+// all 18 languages have the string
 const count = (i18n.match(/\bkw_posters:/g) || []).length;
-assert.strictEqual(count, 17, `kw_posters must exist in all 17 languages (found ${count})`);
+assert.strictEqual(count, 18, `kw_posters must exist in all 18 languages (found ${count})`);
 console.log('Keep watching poster style tests passed.');

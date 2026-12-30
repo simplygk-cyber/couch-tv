@@ -22,6 +22,7 @@ import secrets
 import sys
 import tempfile
 import time
+import unicodedata
 
 import apps
 import config
@@ -67,8 +68,17 @@ def wrong_pin(addr, now=None):
 
 
 # ---------- shows and apps ----------
-def _slug(text):
-    return re.sub(r"[^a-z0-9]+", "-", str(text or "").lower()).strip("-")[:40]
+def _words(text, gap):
+    """Lower case letters and digits of any script (a vowel sign or an accent stays with its letter),
+    with `gap` for everything between them. An ASCII title gives the same as [a-z0-9]+ does."""
+    s = unicodedata.normalize("NFC", str(text or "")).lower()
+    return gap.join("".join(c if c.isalnum() or unicodedata.category(c)[0] == "M" else " " for c in s).split())
+
+
+def same_title(a, b):
+    """Two names of one show, in any script. Two names with no letter or digit at all are not."""
+    a = _words(a, " ")
+    return bool(a) and a == _words(b, " ")
 
 
 def _int(v, hi):
@@ -112,7 +122,7 @@ def clean_show(s):
     pkg = s.get("package")
     if isinstance(pkg, str) and re.fullmatch(r"[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+", pkg):
         out["package"] = pkg
-    out["id"] = _slug("-".join(str(x) for x in (title, out.get("service", ""), season or "", out.get("episode", "")) if x))
+    out["id"] = _words("-".join(str(x) for x in (title, out.get("service", ""), season or "", out.get("episode", "")) if x), "-")
     return out
 
 
@@ -147,7 +157,7 @@ def clean_apps(items):
 # ---------- where kids mode comes from: config.json, then data/kids.json ----------
 def _read():
     try:
-        with open(KIDS_FILE) as f:
+        with open(KIDS_FILE, encoding="utf-8") as f:
             data = json.load(f)
         return data if isinstance(data, dict) else {}
     except (FileNotFoundError, json.JSONDecodeError):
@@ -158,7 +168,7 @@ def _write(data):
     folder = os.path.dirname(KIDS_FILE)
     os.makedirs(folder, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=folder, suffix=".tmp")
-    with os.fdopen(fd, "w") as f:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=1)
     os.replace(tmp, KIDS_FILE)
 
@@ -211,6 +221,11 @@ def modes():
             m["shows"] = clean_shows(s["shows"])
         if "apps" in s:
             m["apps"] = clean_apps(s["apps"])
+        if "bedtime" in s and isinstance(s["bedtime"], dict):
+            try:
+                m["bedtime"] = clean_bedtime(s["bedtime"])
+            except ValueError:
+                pass
         if m.get("pin_hash"):
             m.setdefault("shows", [])
             m.setdefault("apps", [])
@@ -233,6 +248,85 @@ def verify(pid, pin):
     return hmac.compare_digest(pin_hash(str(pin), m["pin_salt"]), m["pin_hash"])
 
 
+TIME_RE = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
+
+
+def clean_bedtime(b):
+    """Validate optional bedtime settings for a kids profile."""
+    if not isinstance(b, dict):
+        return None
+    enabled = bool(b.get("enabled", False))
+    t = str(b.get("time") or "20:00").strip()
+    if not TIME_RE.fullmatch(t):
+        raise ValueError("bedtime time must be HH:MM (24-hour)")
+    wt = str(b.get("wake_time") or "07:00").strip()
+    if not TIME_RE.fullmatch(wt):
+        raise ValueError("wake_time must be HH:MM (24-hour)")
+    try:
+        wd = int(b.get("wind_down_minutes", 5))
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("wind_down_minutes must be a whole number from 1 to 60")
+    wd = max(1, min(60, wd))
+    try:
+        grace_until = int(b.get("grace_until") or 0)
+    except (TypeError, ValueError, OverflowError):
+        grace_until = 0
+    return {
+        "enabled": enabled,
+        "time": t,
+        "wake_time": wt,
+        "wind_down_minutes": wd,
+        "blocked_apps": clean_apps(b.get("blocked_apps")),
+        "grace_until": max(0, grace_until),
+    }
+
+
+def _bedtime_window(bt, now_s):
+    """Return (state, seconds_left) for the daily bedtime..wake_time schedule, ignoring grace."""
+    lt = time.localtime(now_s)
+    bh, bm = map(int, bt["time"].split(":"))
+    wh, wm = map(int, (bt.get("wake_time") or "07:00").split(":"))
+    now_sec = (lt.tm_hour * 60 + lt.tm_min) * 60 + lt.tm_sec
+    bed_sec = (bh * 60 + bm) * 60
+    wake_sec = (wh * 60 + wm) * 60
+    wd_s = bt.get("wind_down_minutes", 5) * 60
+    if bed_sec == wake_sec:
+        return "ok", None
+    if bed_sec > wake_sec:
+        # overnight window, e.g. 20:00 -> 07:00
+        if now_sec >= bed_sec or now_sec < wake_sec:
+            return "bedtime", 0
+        left = bed_sec - now_sec
+    else:
+        # same-day window, e.g. 13:00 -> 15:00
+        if bed_sec <= now_sec < wake_sec:
+            return "bedtime", 0
+        left = (bed_sec - now_sec) if now_sec < bed_sec else (86400 - now_sec) + bed_sec
+    return ("wind_down" if left <= wd_s else "ok"), int(left)
+
+
+def bedtime_status(m, now=None):
+    """Compute bedtime state from local time: ok, wind_down, or bedtime."""
+    bt = m.get("bedtime") if isinstance(m, dict) else None
+    if not isinstance(bt, dict) or not bt.get("enabled"):
+        return {"state": "ok", "seconds_left": None, "enabled": False,
+                "time": None, "wake_time": None, "wind_down_minutes": 5, "blocked_apps": []}
+    wt = bt.get("wake_time") or "07:00"
+    now_s = time.time() if now is None else float(now)
+    grace_until_s = (bt.get("grace_until") or 0) / 1000.0
+    if grace_until_s > now_s:
+        rem = int(grace_until_s - now_s)
+        wd_s = bt.get("wind_down_minutes", 5) * 60
+        st = "wind_down" if rem <= wd_s else "ok"
+        return {"state": st, "seconds_left": rem, "enabled": True,
+                "time": bt["time"], "wake_time": wt, "wind_down_minutes": bt.get("wind_down_minutes", 5),
+                "blocked_apps": list(bt.get("blocked_apps") or []), "grace": True}
+    state, left = _bedtime_window(bt, now_s)
+    return {"state": state, "seconds_left": left, "enabled": True,
+            "time": bt["time"], "wake_time": wt, "wind_down_minutes": bt.get("wind_down_minutes", 5),
+            "blocked_apps": list(bt.get("blocked_apps") or []), "grace": False}
+
+
 def _save_person(pid, **fields):
     data = _read()
     people = data.get("people") if isinstance(data.get("people"), dict) else {}
@@ -249,6 +343,32 @@ def set_shows(pid, shows):
 
 def set_apps(pid, pkgs):
     _save_person(pid, apps=clean_apps(pkgs), off=False)
+
+
+def set_bedtime(pid, bedtime):
+    _save_person(pid, bedtime=clean_bedtime(bedtime), off=False)
+
+
+def grant_grace(pid, minutes=15, now=None):
+    try:
+        mins = max(1, min(120, int(minutes)))
+    except (TypeError, ValueError):
+        raise ValueError("minutes must be a whole number from 1 to 120")
+    m = mode(pid)
+    existing = m.get("bedtime") if isinstance(m, dict) else None
+    if not isinstance(existing, dict) or not existing.get("enabled"):
+        raise ValueError("bedtime is not enabled for this profile")
+    bt = dict(existing)
+    now_s = time.time() if now is None else float(now)
+    state, left = _bedtime_window(bt, now_s)
+    # Before bedtime, extend from the upcoming bedtime so extra time counts past bedtime.
+    base_s = now_s + left if state != "bedtime" and left is not None else now_s
+    cur_grace_s = (bt.get("grace_until") or 0) / 1000.0
+    if cur_grace_s > base_s:
+        base_s = cur_grace_s
+    bt["grace_until"] = int((base_s + mins * 60) * 1000)
+    _save_person(pid, bedtime=bt, off=False)
+    return bt
 
 
 def set_pin(pid, pin):
@@ -291,9 +411,13 @@ art = {}
 
 def public_mode(m):
     """The kids_mode a page gets: the shelf, the apps and the PIN's hash. Never the PIN."""
-    return {"shows": [public_show(s, art.get(s["title"].lower())) for s in m["shows"]],
-            "apps": list(m["apps"]), "pin_hash": m["pin_hash"], "pin_salt": m["pin_salt"],
-            "pin_rounds": PIN_ROUNDS}
+    out = {"shows": [public_show(s, art.get(s["title"].lower())) for s in m["shows"]],
+           "apps": list(m["apps"]), "pin_hash": m["pin_hash"], "pin_salt": m["pin_salt"],
+           "pin_rounds": PIN_ROUNDS}
+    if m.get("bedtime"):
+        out["bedtime"] = m["bedtime"]
+        out["bedtime_status"] = bedtime_status(m)
+    return out
 
 
 def attach(people):
@@ -305,7 +429,6 @@ def attach(people):
 async def enrich(shows, find):
     """Find a poster for each show that has none (finder.find, cached in `art`). A near name is
     another show, so only an exact title match counts: no picture beats the wrong one."""
-    norm = lambda t: re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()
     for s in shows:
         key = s["title"].lower()
         if s.get("poster") or key in art:
@@ -315,7 +438,7 @@ async def enrich(shows, find):
             best, _ = await find(s["title"])
         except Exception:
             continue
-        if best and norm(best.get("title")) == norm(s["title"]):
+        if best and same_title(best.get("title"), s["title"]):
             art[key] = {"poster": best.get("poster"), "backdrop": best.get("backdrop")}
             # no app named: the first free or subscription app it streams on, so the TV never
             # lands a child on a rent or buy page

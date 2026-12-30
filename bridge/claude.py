@@ -53,6 +53,7 @@ LANG_NAMES = {
     "pt": "Brazilian Portuguese",
     "ar": "Arabic",
     "ro": "Romanian",
+    "bg": "Bulgarian",
     "zh-CN": "Simplified Chinese",
 }
 
@@ -266,7 +267,7 @@ def _mcp_config(ask_id, tv_id=None):
         "env": {"BRIDGE_URL": BRIDGE_URL, "ASK_ID": ask_id, "COUCH_CONFIG": config.CONFIG_FILE,
                 **({"TV_ID": tv_id} if tv_id else {})},
     }}}
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(cfg, f)
     return path
 

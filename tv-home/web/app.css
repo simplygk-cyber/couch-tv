@@ -22,6 +22,18 @@
   font-family: "Cormorant Garamond"; font-weight: 300 700; font-display: block;
   src: url(fonts/cormorant-garamond-latin-wght.woff2) format("woff2");
 }
+/* The own-scene clock in Inter: the digits and colon only, one file per weight, with the variable
+   font's overlapping outlines merged (fontTools removeOverlaps). The glass clock outlines every
+   contour, so the variable font's 4 (a stem drawn over the diagonal) showed lines inside it. */
+@font-face { font-family: "Inter Clock"; font-weight: 100; font-display: block; src: url(fonts/inter-clock-100.woff2) format("woff2"); }
+@font-face { font-family: "Inter Clock"; font-weight: 200; font-display: block; src: url(fonts/inter-clock-200.woff2) format("woff2"); }
+@font-face { font-family: "Inter Clock"; font-weight: 300; font-display: block; src: url(fonts/inter-clock-300.woff2) format("woff2"); }
+@font-face { font-family: "Inter Clock"; font-weight: 400; font-display: block; src: url(fonts/inter-clock-400.woff2) format("woff2"); }
+@font-face { font-family: "Inter Clock"; font-weight: 500; font-display: block; src: url(fonts/inter-clock-500.woff2) format("woff2"); }
+@font-face { font-family: "Inter Clock"; font-weight: 600; font-display: block; src: url(fonts/inter-clock-600.woff2) format("woff2"); }
+@font-face { font-family: "Inter Clock"; font-weight: 700; font-display: block; src: url(fonts/inter-clock-700.woff2) format("woff2"); }
+@font-face { font-family: "Inter Clock"; font-weight: 800; font-display: block; src: url(fonts/inter-clock-800.woff2) format("woff2"); }
+@font-face { font-family: "Inter Clock"; font-weight: 900; font-display: block; src: url(fonts/inter-clock-900.woff2) format("woff2"); }
 
 :root {
   --bg: #0b0b0e;
@@ -251,7 +263,8 @@ html:not(.old-engine) .tile.focus .face::after { animation-name: glint-slide; }
 @keyframes glint-slide { from { transform: translateX(-60%); } to { transform: translateX(0); } }
 /* a few seconds after the focus last moved (app.js, unsettle), the sway and glint hold still where they
    are: while anything moves the TV draws the whole screen every frame, and on a 2 GB TV with frosted
-   panels that is 22 frames a second instead of 60. Any key or pointer move starts them again. */
+   panels that is 22 frames a second instead of 60. Any key or pointer move starts them again, about
+   a second after the last one: while the remote is moving along a row they hold still too. */
 html.settled .tile.focus .face, html.settled .tile.focus .face::after { animation-play-state: paused; }
 
 /* Keep watching tile */
@@ -273,6 +286,8 @@ html.settled .tile.focus .face, html.settled .tile.focus .face::after { animatio
 .ccard .cwords b, .ccard .cvalue { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 .ccard .cwords b { font-size: 1.5rem; line-height: 1.875rem; font-weight: 600; color: var(--text-2); }
 .ccard .cvalue { font-size: 2.5rem; line-height: 3rem; font-weight: 650; letter-spacing: -0.01em; }
+/* a Keep watching picture being asked for again: its room stays, without the browser's broken picture icon */
+#shelf img.kw-wait { visibility: hidden; }
 /* a Keep watching picture that never came: the app's own banner, whole, on a soft plate (g03) */
 .face img.kw-banner, .ncard .thumb.kw-banner { object-fit: contain; background: rgba(255, 255, 255, 0.08); }
 .show .no-art {
@@ -570,6 +585,16 @@ html.frost.theme-night .fz {
   -webkit-backdrop-filter: none; backdrop-filter: none; background-color: transparent;
   background-image: linear-gradient(var(--ft), var(--ft)), var(--fz); background-size: 100% 100%; background-repeat: no-repeat;
 }
+/* frost.js, the row sliding: inside each card the blurred band of the scene behind the whole row, held still on the screen
+   while the card moves over it (frost.js slides it with .shelf-track, the other way). It has a layer of its own all the
+   time, at 0.001 and not 0 so its picture is there on the first frame. The card's own thin edge stays uncovered. */
+html.frost.theme-night .ncard.fz { isolation: isolate; }
+.fzw { display: none; position: absolute; top: 0.0625rem; right: 0.0625rem; bottom: 0.0625rem; left: 0.0625rem; z-index: -1; overflow: hidden;
+  border-radius: inherit; opacity: 0.001; will-change: opacity; pointer-events: none; }
+html.frost.theme-night .fz > .fzw { display: block; }
+html.fz-go .fzw { opacity: 1; }
+.fzs { position: absolute; top: -0.0625rem; bottom: -0.0625rem; left: -0.0625rem; width: 100vw; background-size: 100% 100%; background-repeat: no-repeat;
+  will-change: transform; }
 .theme-night .hero, .theme-night .time, .theme-night .place { display: none; }
 .theme-night .date {
   position: fixed; left: 0; right: 0; top: 6rem; margin: 0; text-align: center;
@@ -683,6 +708,9 @@ html.kw-poster.theme-night .shelf .show .caption span { margin-left: 0.75rem; fo
 
 /* the dock */
 .theme-night .apps { top: auto; bottom: 2.875rem; left: 50%; right: auto; transform: translateX(-50%); }
+/* a dock wider than the screen, with larger text (app.js fitDock): drawn smaller, from its lower edge */
+html.dock-wide.theme-night:not(.spotify-row) .apps, html.dock-wide.theme-night.expanded .apps { transform: translateX(-50%) scale(var(--dock-fit)); transform-origin: 50% 100%; }
+html.dock-wide.theme-loop.theme-night.expanded .apps { left: 50%; right: auto; width: 111rem; transform-origin: 50% 0; }   /* its panel hangs from the top */
 .theme-night .grid {
   grid-template-columns: repeat(12, 7rem); grid-auto-rows: 7rem; column-gap: 1.625rem; row-gap: 3rem;
   grid-column-gap: 1.625rem; grid-row-gap: 3rem;
@@ -699,6 +727,8 @@ html.kw-poster.theme-night .shelf .show .caption span { margin-left: 0.75rem; fo
 .theme-night .app:not(.focus) .face img { filter: brightness(0.82); }
 .theme-night .app.focus { transform: scale(1.16) translateY(-0.625rem); }
 .theme-night .app.focus .face { box-shadow: 0 0 0 0.25rem #fff, 0 1.125rem 2.5rem rgba(0, 0, 0, 0.4); }
+/* the ring and shadow switch at once, as on the cards: animating them painted the icon again on every frame of a move */
+.theme-night .app .face { transition: none; }
 .theme-night .app .face.tool { background: rgba(255, 255, 255, 0.14); }
 .theme-night .app .face.word { font-size: 1.125rem; padding: 0 0.5rem; background: #2a2a30; }
 .theme-night .app .label { top: calc(100% + 0.75rem); }
@@ -788,7 +818,7 @@ html.kw-poster.theme-night .shelf .show .caption span { margin-left: 0.75rem; fo
 .s-mine .gclock { top: var(--my-top, 9.375rem); font-size: var(--my-size, 25rem); }
 .s-mine.x-left .gclock { left: 6rem; right: auto; text-align: left; }
 .s-mine.x-right .gclock { left: auto; right: 6rem; text-align: right; }
-.s-mine.f-inter .gclock { font-family: "Inter", sans-serif; font-weight: var(--my-weight, 600); letter-spacing: -0.05em; line-height: 0.8; }
+.s-mine.f-inter .gclock { font-family: "Inter Clock", "Inter", sans-serif; font-weight: var(--my-weight, 600); letter-spacing: -0.05em; line-height: 0.8; }
 .s-mine.t-dark .gclock { filter: none; }
 .s-mine.t-dark .gclock .fill { filter: brightness(0.46) saturate(0.8) contrast(1.1); opacity: 0.8; }
 .s-mine.t-dark .gclock .rim { color: transparent; -webkit-text-stroke-color: rgba(255, 255, 255, 0.6); }
@@ -799,6 +829,7 @@ html.kw-poster.theme-night .shelf .show .caption span { margin-left: 0.75rem; fo
 .scene-mine.mine-below.mine-inter .date { top: calc(var(--my-top, 9.375rem) + var(--my-size, 25rem) * 0.77 + 1rem); }
 .scene-mine.mine-left .date { left: 6.5rem; right: auto; text-align: left; }
 .scene-mine.mine-right .date { left: auto; right: 6.5rem; text-align: right; }
+.scene-mine.mine-dcentre .date { text-align: center; }
 .scene-mine.mine-dark .date { color: #16201d; text-shadow: none; }
 .scene-mine.mine-dark .date .wx { color: rgba(22, 32, 29, 0.72); }
 
@@ -1360,7 +1391,7 @@ html.lighter .np-title-spacer {
   display: inline-block;
   white-space: nowrap;
   will-change: transform;
-  animation: np-pingpong var(--marquee-dur, 6s) ease-in-out infinite alternate;
+  animation: np-pingpong var(--marquee-dur, 6s) ease-in-out var(--marquee-delay, 0s) infinite alternate;
 }
 .np-title-wrap.mode-pingpong.overflowing .np-title {
   display: inline-block;
@@ -1375,7 +1406,7 @@ html.lighter .np-title-spacer {
   width: max-content;
   white-space: nowrap;
   will-change: transform;
-  animation: np-continuous var(--marquee-dur, 10s) linear infinite;
+  animation: np-continuous var(--marquee-dur, 10s) linear var(--marquee-delay, 0s) infinite;
 }
 .np-title-wrap.mode-continuous.overflowing .np-title {
   display: inline-block;
@@ -1394,7 +1425,7 @@ html.lighter .np-title-spacer {
 .np-ctl { display: flex; flex: none; gap: 0.375rem; align-items: center; }
 .np-prog-wrap { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.375rem; width: 100%; }
 .np-bar { flex: 1; height: 0.25rem; border-radius: 0.125rem; background: rgba(255, 255, 255, 0.2); overflow: hidden; position: relative; }
-.np-fill { height: 100%; border-radius: 0.125rem; background: #fff; width: 0%; transition: width 250ms linear; }
+.np-fill { height: 100%; border-radius: 0.125rem; background: #fff; width: 0%; }
 .np-time { font-size: 0.8125rem; line-height: 1rem; color: rgba(255, 255, 255, 0.65); font-variant-numeric: tabular-nums; flex: none; }
 .nb { display: flex; align-items: center; justify-content: center; width: 2.875rem; height: 2.875rem; border-radius: 50%; color: #fff; background: rgba(255, 255, 255, 0.1); transition: transform 220ms var(--ease), background 220ms var(--ease), color 220ms var(--ease); }
 .nb svg { width: 1.25rem; height: 1.25rem; fill: currentColor; stroke: none; }
@@ -1494,6 +1525,20 @@ html.cd.spotify-row.theme-night #scenes .gclock { font-size: 21.25rem; }
 html.spotify-row.theme-night .np-slot.on { top: 3.25rem; left: -36.65rem; }
 html.spotify-row.theme-night .np { width: 13.95rem; height: 13.95rem; padding: .6rem; gap: .4rem; border-radius: 1.5rem; }
 html.spotify-row.theme-night .np-t b { font-size: 1.2rem; line-height: 1.45rem; margin-top: .1rem; }
+/* The card is narrow here, so its parts stack: the song, then previous / play / next, then the small buttons. Side by
+   side, the first three were drawn outside the card and clipped. A long speaker name ends in dots instead of running
+   off the edge and taking the button after it along; the small buttons keep their icons whole. */
+html.spotify-row.theme-night .np .np-main-row { flex-direction: column; align-items: stretch; gap: .35rem; }
+html.spotify-row.theme-night .np .np-ctl { gap: .3rem; }
+html.spotify-row.theme-night .np .np-ctl .nb { width: 2.25rem; height: 2.25rem; }
+html.spotify-row.theme-night .np .np-ctl .nb svg { width: 1.25rem; height: 1.25rem; }
+html.spotify-row.theme-night .np .np-extra { margin-top: 0; padding-top: .4rem; }
+html.spotify-row.theme-night .np .np-up-next { display: none; }
+html.spotify-row.theme-night .np .np-sub-ctl { flex: 1 1 auto; min-width: 0; margin-left: 0; justify-content: center; gap: .25rem; }
+html.spotify-row.theme-night .np .nb.nb-sm { flex: 0 1 auto; min-width: 1.75rem; height: 1.75rem; padding: 0 .3rem; box-sizing: border-box; overflow: hidden; }
+html.spotify-row.theme-night .np .nb-label { min-width: 0; }
+/* .nb above sets this layout's glass, which also hid the white of the button the remote is on */
+html.spotify-row.theme-night .np .nb.focus { background: #fff; color: #111; }
 html.spotify-row.theme-night .np-t small { font-size: 1rem; line-height: 1.25rem; }
 html.spotify-row.theme-night .ncard { background: transparent !important; -webkit-backdrop-filter: none; backdrop-filter: none; position: relative; overflow: hidden; display: block; box-sizing: border-box; width: 24.8rem; height: 13.95rem; padding: 0; border-radius: 1.5rem; }
 html.spotify-row.theme-night .ncard .thumb { opacity: .72; position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 0; }
@@ -1502,6 +1547,11 @@ html.spotify-row.theme-night .ncard .nap { color: rgba(255,255,255,.9); }
 html.spotify-row.theme-night:not(.expanded) .apps { left: 3.1rem; right: 3.1rem; bottom: 1.16rem; width: calc(100% - 6.2rem); transform: none; }
 html.spotify-row.theme-night:not(.expanded) .grid { display: flex; justify-content: space-evenly; width: 100%; box-sizing: border-box; gap: 0.75rem; padding: 0.9rem 1rem; border-radius: 1.5rem; }
 html.spotify-row.theme-night:not(.expanded) .app { width: 5.05rem; height: 5.05rem; flex: none; }
+/* this dock sits close to the bottom of the screen: it is tall enough for the app the remote is on and the name
+   under it, so neither leaves the dock or the screen (the Mac-style dock has its names above, and its own sizes) */
+html.spotify-row.theme-night:not(.expanded):not(.dock-mac) .grid { padding: 1.45rem 1rem; }
+html.spotify-row.theme-night:not(.expanded):not(.dock-mac) .app.focus:not(.lifted) { transform: translateY(-0.9rem) scale(1.05); }
+html.spotify-row.theme-night:not(.expanded):not(.dock-mac) .app .label { top: calc(100% + 0.3rem); }
 html.spotify-row.theme-night .shelf-clip { max-width: none; }
 /* the clock has moved up and aside: the date goes with it, in one place above it, in every scene (#361) */
 html.spotify-row.theme-night .date { top: 2rem; left: 23rem; right: 1.16rem; }
@@ -1509,6 +1559,36 @@ html.spotify-row.theme-night .date { top: 2rem; left: 23rem; right: 1.16rem; }
 #football-scores { display: none; }
 html.theme-night #football-scores.focus { outline: .3rem solid white; outline-offset: .2rem; }
 html.theme-night #football-scores.on { display: flex; position: fixed; z-index: 5; top: 43.5rem; left: 18.425rem; right: auto; width: 19.95rem; height: 13.95rem; box-sizing: border-box; flex-direction: column; overflow: hidden; padding: 1rem; border-radius: 1.5rem; background: rgba(14,18,24,.65); color: white; text-shadow: 0 1px 3px rgba(0,0,0,.8); box-shadow: 0 0.5rem 2rem rgba(0,0,0,.22); }
+/* fewer rem from top to bottom than Night is drawn for: larger text, or a screen wider than 16:9 (fitShort in
+   app.js, #553). The cards go up by what is missing, so they keep their distance from the dock, and the clock
+   takes the same share less, so it keeps clear of them; the date stays the same distance above the clock, at
+   its full size. When the date has to go down under the people (--date-drop) the clock goes down with it, and gives
+   that height up too. A design from Couch TV Studio places its own parts and is left alone. */
+html.short.theme-night:not(.theme-loop):not(.cd) .shelf { margin-top: calc(-1 * var(--np-lift, 0px) - var(--short)); }
+html.short.theme-night:not(.theme-loop):not(.cd) #football-scores.on { top: calc(43.5rem - var(--short)); }
+html.short.theme-night:not(.theme-loop):not(.cd) .gclock { top: calc(9.375rem * var(--fit)); font-size: calc(25rem * var(--fit) - var(--date-drop, 0px) * 1.2); }
+html.short.theme-night:not(.theme-loop):not(.cd) .s-golden .gclock { top: calc(9.5rem * var(--fit)); font-size: calc(24.375rem * var(--fit) - var(--date-drop, 0px) * 1.2); }
+html.short.theme-night:not(.theme-loop):not(.cd) .s-water .gclock { top: calc(16.75rem * var(--fit)); font-size: calc(26.25rem * var(--fit) - var(--date-drop, 0px) * 1.2); }
+html.short.theme-night:not(.theme-loop):not(.cd) .s-fog .gclock { top: calc(10.75rem * var(--fit)); font-size: calc(29.375rem * var(--fit) - var(--date-drop, 0px) * 1.2); }
+/* Fog's clock stands on the left, under the people: beside the music card its date is not above it, so it keeps its top and gives up the height below */
+html.short.spotify-row.theme-night:not(.theme-loop):not(.cd) .s-fog .gclock { top: 10.75rem; font-size: calc(42.5rem * var(--fit) - 13.125rem - var(--date-drop, 0px) * 1.2); }
+html.short.theme-night:not(.theme-loop):not(.cd) .s-dawn .gclock { top: calc(14.375rem * var(--fit)); }
+html.short.theme-night:not(.theme-loop):not(.cd) .s-mine .gclock { top: calc(var(--my-top, 9.375rem) * var(--fit)); font-size: calc(var(--my-size, 25rem) * var(--fit) - var(--date-drop, 0px) * 1.2); }
+html.short.theme-night:not(.spotify-row):not(.theme-loop):not(.cd) .date { top: calc(9.375rem * var(--fit) - 3.375rem); }
+html.short.scene-golden.theme-night:not(.spotify-row):not(.theme-loop):not(.cd) .date { top: calc(9.5rem * var(--fit) - 2.875rem); }
+html.short.scene-water.theme-night:not(.spotify-row):not(.theme-loop):not(.cd) .date { top: calc(16.75rem * var(--fit) - 3.25rem); }
+html.short.scene-dawn.theme-night:not(.spotify-row):not(.theme-loop):not(.cd) .date { top: calc(14.375rem * var(--fit) - 3.375rem); }
+html.short.scene-fog.theme-night:not(.spotify-row):not(.theme-loop):not(.cd) .date { top: calc(10.75rem * var(--fit) - 3.5rem); }
+html.short.scene-mine.theme-night:not(.spotify-row):not(.theme-loop):not(.cd) .date { top: calc(var(--my-top, 9.375rem) * var(--fit) - 3.375rem); }
+html.short.scene-mine.mine-below.theme-night:not(.spotify-row):not(.theme-loop):not(.cd) .date { top: calc((var(--my-top, 9.375rem) + var(--my-size, 25rem) * 0.92) * var(--fit) + 1rem); }
+html.short.scene-mine.mine-below.mine-inter.theme-night:not(.spotify-row):not(.theme-loop):not(.cd) .date { top: calc((var(--my-top, 9.375rem) + var(--my-size, 25rem) * 0.77) * var(--fit) + 1rem); }
+/* under 50 rem from top to bottom (fitShort): the date is the top line, over the people and the quick buttons, and the clock stands between them */
+html.short.tiny.theme-night:not(.theme-loop):not(.cd) .date.date { top: 0.5rem; }
+html.short.tiny.theme-night:not(.theme-loop):not(.cd) .scene .gclock.gclock { top: 4.5rem; font-size: var(--tiny); }
+html.short.tiny.theme-night:not(.theme-loop):not(.cd) .s-fog .gclock, html.short.tiny.theme-night:not(.theme-loop):not(.cd) .s-mine.x-left .gclock { left: 12.5rem; }
+html.short.tiny.theme-night:not(.theme-loop):not(.cd) .s-mine.x-right .gclock { right: 25.5rem; }
+html.short.tiny[dir="rtl"].theme-night:not(.theme-loop):not(.cd) .s-fog .gclock, html.short.tiny[dir="rtl"].theme-night:not(.theme-loop):not(.cd) .s-mine.x-left .gclock { left: 25.5rem; }
+html.short.tiny[dir="rtl"].theme-night:not(.theme-loop):not(.cd) .s-mine.x-right .gclock { right: 12.5rem; }
 .football-heading { display: flex; justify-content: space-between; align-items: center; gap: .5rem; font-size: 1.4rem; }
 .football-heading b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .football-heading span { flex: none; }
@@ -1549,6 +1629,14 @@ html.gearing #football-scores, html.apping #football-scores, html.expanded #foot
 .np { flex-wrap: wrap; }
 .np-main-row { display: flex; align-items: center; gap: 1rem; width: 100%; min-width: 0; }
 .theme-night .np { width: 41rem; }
+/* spotify.card_width "slim": a little wider than a show card */
+.theme-night .np.np-slim { width: 35rem; }
+/* with the music pop-up the card can have one button: the whole card is the target, with a show card's ring */
+.theme-night .np.np-one { transition: transform 240ms var(--ease); }
+.theme-night .np.np-one.focus-card { transform: scale(1.05); box-shadow: 0 0 0 0.1875rem #fff, 0 1.25rem 2.5rem rgba(0, 0, 0, 0.45); }
+.glass.theme-night .np.np-one.focus-card { transform: scale(1.03) translateY(-0.25rem); box-shadow: inset 0 0 0 0.125rem rgba(255, 255, 255, 0.85), 0 1.5rem 3rem rgba(0, 0, 0, 0.42); }
+html.lighter.theme-night .np.np-one.focus-card { box-shadow: 0 0 0 0.1875rem #fff; }
+@media (prefers-reduced-motion: reduce) { .theme-night .np.np-one { transition: none; } .glass.theme-night .np.np-one.focus-card { transform: none; } }
 .np.adaptive-tint {
   background: linear-gradient(135deg, var(--np-tint, rgba(255, 255, 255, 0.12)), rgba(20, 18, 28, 0.62)) !important;
   box-shadow: 0 0.75rem 2.25rem rgba(0, 0, 0, 0.38), inset 0 0 0 0.0625rem var(--np-border, rgba(255, 255, 255, 0.2));
@@ -1565,7 +1653,7 @@ html.gearing #football-scores, html.apping #football-scores, html.expanded #foot
   box-shadow: 0 0 0 0.125rem #fff;
   overflow: visible;
 }
-.np-prog-wrap.focus .np-fill { background: var(--np-glow, #fff); border-radius: 0.25rem; }
+.np-prog-wrap.focus .np-fill { background: var(--np-glow, #fff); border-radius: 0.25rem; transition: width 250ms linear; }
 .np-scrub-tip {
   display: none;
   position: absolute;
@@ -1620,7 +1708,9 @@ html.idle-photo.waveform-on .amb-wave { opacity: 0.85; height: 6rem; }
 .amb-wave span {
   flex: 1;
   max-width: 1.5rem;
-  height: 22%;
+  height: 95%;
+  transform: scaleY(0.2316);   /* 22% high. A height that moves lays the page out again on every frame */
+  transform-origin: bottom;
   border-radius: 0.5rem 0.5rem 0 0;
   background: linear-gradient(to top, var(--np-glow, rgba(255, 255, 255, 0.55)), transparent);
   animation: ambWave 1.4s ease-in-out infinite alternate;
@@ -1628,9 +1718,9 @@ html.idle-photo.waveform-on .amb-wave { opacity: 0.85; height: 6rem; }
 .amb-wave span:nth-child(2n) { animation-duration: 1.1s; animation-delay: 0.2s; }
 .amb-wave span:nth-child(3n) { animation-duration: 1.7s; animation-delay: 0.45s; }
 .amb-wave span:nth-child(5n) { animation-duration: 1.25s; animation-delay: 0.7s; }
-@keyframes ambWave { from { height: 18%; opacity: 0.4; } to { height: 95%; opacity: 0.95; } }
+@keyframes ambWave { from { transform: scaleY(0.1895); opacity: 0.4; } to { transform: scaleY(1); opacity: 0.95; } }
 @media (prefers-reduced-motion: reduce) {
-  .amb-wave span, .np-eq.playing i { animation: none !important; height: 55%; }
+  .amb-wave span, .np-eq.playing i { animation: none !important; height: 55%; transform: none; }
 }
 
 /* Extra Footer Row inside Now Playing: Up Next, Shuffle/Repeat/Sleep/Output/Open */
@@ -1748,6 +1838,14 @@ html.lighter .night .scene .sbg, html.lighter .night .scene .fg, html.lighter .n
 html.lighter .s-night .sbg, html.lighter .s-night .fg, html.lighter .gclock, html.lighter .s-water .gclock, html.lighter .s-dawn .gclock,
 html.lighter .s-night .gclock .fill, html.lighter .s-water .gclock.under .fill, html.lighter .clock-liquid.night .scene .gclock { filter: none; }
 html.lighter .night .scene.ready::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: rgba(0, 0, 0, 0.28); pointer-events: none; }
+/* the dark foot of the screen is painted into the scene once, not laid over it as a second full-screen sheet on
+   every frame. The same gradient and the same picture, also halfway through a fade. Only where nothing is drawn
+   between the scenes and the scrim: not with a video, a design, Shabbat mode or the Christmas look. */
+html.lighter.theme-night:not(.theme-oled):not(.theme-loop):not(.high-contrast):not(.has-video):not(.aerial-mode):not(.cd):not(.shabbat-mode):not(.theme-christmas) .scrim { display: none; }
+html.lighter.theme-night:not(.theme-oled):not(.theme-loop):not(.high-contrast):not(.has-video):not(.aerial-mode):not(.cd):not(.shabbat-mode):not(.theme-christmas) .scene.ready::before {
+  content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 4; pointer-events: none;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 60%, rgba(0, 0, 0, 0.5) 100%);
+}
 html.lighter .s-water .gclock.under { filter: none; opacity: 0.6; }
 html.lighter .s-fog .gclock .fill { filter: none; background-image: none !important; color: rgba(22, 32, 29, 0.78); -webkit-text-fill-color: rgba(22, 32, 29, 0.78); }
 html.lighter .gclock .sheen { display: none; }
@@ -1768,6 +1866,19 @@ html.has-pointer.glass .ssec:hover {
   font-size: 1.25rem; line-height: 1.35; z-index: 50; background: rgba(60, 38, 0, 0.82); color: #ffd28a;
   box-shadow: inset 0 0 0 0.0625rem rgba(255, 159, 10, 0.5); }
 .devwarn.alert { background: rgba(70, 10, 6, 0.85); color: #ffb3ad; box-shadow: inset 0 0 0 0.0625rem rgba(255, 69, 58, 0.6); }
+
+/* Dim the picture independently of the dock, quick buttons and menus.
+   Keep the layer out of the wallpaper transition and off the video player. */
+html.dim-wallpaper .bg::after, html.dim-wallpaper.theme-night .scenes::after {
+  content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0;
+  background: #000; opacity: var(--wallpaper-shade); pointer-events: none;
+}
+html.dim-wallpaper.theme-night .scene .gclock .rim {
+  color: rgba(255, 250, 245, 0.43);
+}
+html.dim-wallpaper.theme-night .date, html.dim-wallpaper.theme-night .date .wx {
+  color: #f2ede8; text-shadow: 0 0.12rem 0.45rem #000;
+}
 
 /* ================= Bedtime Amber Dimming ================= */
 .bedtime-overlay {
@@ -2409,6 +2520,15 @@ html.idle-photo.spotify-row .shelf-clip {
   transition: opacity 400ms ease, visibility 0s linear 400ms;
 }
 
+/* ================= Guest mode (/api/guest-mode): hide personal rows, smart home, and agenda ================= */
+html.guest-mode-on .smart,
+html.guest-mode-on #people,
+html.guest-mode-on #shelf-section,
+html.guest-mode-on [data-kind="agenda"],
+html.guest-mode-on [data-kind="note"],
+html.guest-mode-on [data-kind="list"],
+html.guest-mode-on [data-kind="memory"] { display: none !important; }
+
 /* ================= Kids mode (kids.js): one shelf of big posters, behind a parent PIN =================
    Drawn over everything. Flexbox and margins only (no gap), so an old TV WebView lays it out too. */
 html.kids-on .top, html.kids-on .home, html.kids-on .scenes, html.kids-on .ambient-music,
@@ -2477,6 +2597,13 @@ html:not(.kids-on) .kids { display: none; }
 .kapp.focus { transform: scale(1.1); }
 .kapp.focus .kapp-face { box-shadow: 0 0 0 0.3125rem #fff; }
 .kapp.focus span { color: var(--text); }
+.kbedtime {
+  flex: none; align-self: flex-start; margin-top: 1rem; padding: 0.75rem 1.5rem; border-radius: 2rem;
+  font-size: 1.5rem; font-weight: 650; line-height: 1.25;
+}
+.kbedtime-warn { background: rgba(255, 196, 92, 0.22); color: #ffd98a; box-shadow: inset 0 0 0 0.0625rem rgba(255, 196, 92, 0.45); }
+.kbedtime-on { background: rgba(120, 140, 255, 0.22); color: #d6ddff; box-shadow: inset 0 0 0 0.0625rem rgba(140, 160, 255, 0.45); }
+.ktile.kblocked, .kapp.kblocked { opacity: 0.4; }
 .knote { position: absolute; left: var(--safe-x); bottom: 1.5rem; font-size: 1.5rem; color: var(--text-2); }
 
 /* the parent PIN: a number pad, the arrows move, OK presses, the typed digits show only as dots */
@@ -2867,6 +2994,23 @@ html.theme-loop .toast svg { width: 1.75rem; height: 1.75rem; stroke: #fff; }
    cut by the edge), the title and the app under each; a 3 px accent progress bar on the thumbnail's lower
    edge; no thumbnail: a plate on the no blur recipe with the app's icon at 40 px */
 html.theme-loop .shelf { top: 37.25rem; left: 6rem; right: 6rem; transition: opacity 200ms var(--ease); }
+/* larger text or a screen wider than 16:9 (app.js fitShort): the row goes up by what is missing, and the clock gets
+   smaller once the row reaches it. The cut-out is placed in rem and no longer lies on the picture: it goes, and the
+   clock and the date line go back up */
+html.short.theme-loop .shelf { margin-top: calc(-1 * var(--short)); }
+html.short.theme-loop .time { font-size: var(--loop-clock); }
+html.short.theme-loop:not(.spotify-row) .np { max-width: calc(50vw - 1.25 * var(--loop-clock) - 6.75rem); }   /* Now playing ends before the clock, 2.35 times as wide as its size */
+html.short.theme-loop.loop-depth .loop-fg { visibility: hidden; }
+html.short.theme-loop.loop-depth .time { top: 7.75rem; }
+html.short.theme-loop.loop-depth .date { top: 4.5rem; }
+/* under 50 rem from top to bottom: the date is the top line, the clock stands between the people and the quick
+   buttons, Now playing goes beside the people, and the row and the dock stand closer */
+html.short.tiny.theme-loop.theme-loop .date { top: 0.75rem; }
+html.short.tiny.theme-loop.theme-loop .time { top: 3.5rem; }
+html.short.tiny.theme-loop:not(.spotify-row) .shelf { margin-top: calc(1.2rem - var(--short)); }
+html.short.tiny.theme-loop:not(.spotify-row):not(.expanded) .apps { bottom: 2.75rem; }
+html.short.tiny.theme-loop:not(.spotify-row) .top-left { flex-direction: row; align-items: center; }
+html.short.tiny.theme-loop:not(.spotify-row) .np { max-width: calc(50vw - 1.25 * var(--loop-clock) - 13rem); }
 html.theme-loop .shelf-head { height: 2rem; margin-bottom: 0.75rem; padding-right: 0; }
 html.theme-loop .shelf-head h2 { font-size: 1.625rem; line-height: 2rem; font-weight: 600; letter-spacing: 0; color: var(--text); text-shadow: 0 0.125rem 0.5rem rgba(0, 0, 0, 0.55); }
 html.theme-loop .shelf-head .status { font-size: 1.375rem; }
@@ -2939,6 +3083,9 @@ html.theme-loop .app .label {
    outside the three (the fourth would show from y 1004): app.js marks them .off-window, hidden once the
    grid's 160 ms move is over, so a row leaving slides out under the clip instead of vanishing */
 html.theme-loop.expanded .apps { top: 35rem; bottom: auto; left: 4.5rem; right: 4.5rem; transform: none; height: 29.75rem; border-radius: 1.5rem; background: var(--loop-tint); box-shadow: var(--loop-rim); }
+html.short.theme-loop.expanded .apps { top: calc(36.25rem - var(--short)); }   /* under the clock, on the screen */
+html.short.theme-loop.expanded .time { font-size: var(--loop-clock-more); }
+html.short.tiny.theme-loop.expanded .time, html.short.tiny.theme-loop.expanded .top, html.short.tiny.theme-loop.expanded .loop-glass { visibility: hidden; }
 html.theme-loop.expanded .grid-clip { position: absolute; top: 0.5rem; right: 0.5rem; bottom: 0.25rem; left: 0.5rem; overflow: hidden; }
 html.theme-loop.expanded .grid, html.lighter.theme-loop.theme-night.expanded .grid { padding: 1.75rem 1rem 0; }
 html.theme-loop.expanded .grid { transition: transform 160ms var(--ease); }
@@ -3424,6 +3571,7 @@ html.lq-edge.dock-liquid.dock-mac:not(.lighter).theme-night .app.focus .label sp
 .tile.has-new .t i,
 .tile.has-new .caption span {
   color: #ffd60a;
+}
 .sr-only {
   position: absolute;
   width: 1px;
